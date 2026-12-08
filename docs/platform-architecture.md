@@ -54,7 +54,6 @@ flowchart LR
         MCP["Lampy MCP gateway"]
         BIBLE["Bible website / BibleApp API services"]
         TRAIN[("Gwen training database")]
-        ARTSQL[("artifact_catalog PostgreSQL database")]
     end
 
     subgraph CATALOG["Artifact catalog services"]
@@ -86,10 +85,9 @@ flowchart LR
     WORKERS <-->|"embedding requests"| OLLAMA
     ADMIN <-->|"model and chat requests"| OLLAMA
     ADMIN <-->|"mail administration and messaging"| JAMES
-    MCP <-->|"allowlisted DB, file, catalog, inbox, service tools"| LIVE
-    MCP <-->|"artifact discovery and nearest-neighbor lookup"| META
-    MCP <-->|"embedding lookup"| EMBED
-    META <-->|"artifact metadata and locations"| EMBED
+    MCP <-->|"scoped PostgreSQL queries"| PG
+    MCP <-->|"artifact metadata discovery"| META
+    MCP <-->|"embedding and nearest-neighbor lookup"| EMBED
     WIN <-->|"WSL lifecycle, scheduled tasks, port forwarding"| INSTALL
     INSTALL <-->|"release/image and script retrieval"| GITHUB
     INSTALL <-->|"build dependency retrieval"| DEPS
