@@ -1,6 +1,8 @@
 Living document — update these diagrams when adding features.
 # lampy-admin — Architecture
 
+> **Platform-level SAD:** The cross-repository Lampy context diagram and bounded-context ERDs are maintained in [platform-architecture.md](platform-architecture.md). This file remains the repository-local SAD for the `lampy-admin` console and its Windows companion; consult the platform document for artifact-catalog and QA registry boundaries. The WP23/WP24 registry model is marked prototype there unless production deployment is independently verified.
+
 Lampy administration console. A Flask web app (`console.py`, ~53K) plus an embedded asyncssh admin server that runs inside the `lampy` WSL distro as a supervisord program named `console` (root, `/opt/lampy-console`), bound to distro-localhost `127.0.0.1:8090` for the web UI (configurable via `CONSOLE_BIND`/`CONSOLE_PORT`) and `127.0.0.1:8022` for SSH admin. It gives Kit browser and terminal control of the whole Lampy forum stack — service health and restarts, forum browsing and posting, a generic PostgreSQL database browser, mail via Apache James (IMAP/SMTP plus the WebAdmin API), Ollama model management and Gwen chat, httpd admin, R Theory site deployment plus parse/vectorize/search, and console self-updates — with no Docker and no WSL terminal needed.
 
 **2026-10-24 revision:** the repo gained a second, Windows-side administration tool — `lampy-admin-win.ps1` (commit 7a3ccf02, 2026-10-13), a single-file dashboard that runs on the Windows host, serves `http://127.0.0.1:8899/` via `HttpListener`, and administers the same distro by running commands as root through `wsl.exe`. It is drawn below as process 11.0; it owns no database and does not replace the console.
