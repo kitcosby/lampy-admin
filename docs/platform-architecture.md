@@ -39,6 +39,7 @@ flowchart LR
     WIN["Windows host — ToE"]
     INSTALL["lampy-installer repository"]
     DEPS["lampy-deps release assets"]
+    SINGLE["lampy-single build / validation repo"]
     GITHUB["GitHub repositories and releases"]
     TAIL["Tailscale network"]
 
@@ -90,7 +91,8 @@ flowchart LR
     MCP <-->|"embedding and nearest-neighbor lookup"| EMBED
     WIN <-->|"WSL lifecycle, scheduled tasks, port forwarding"| INSTALL
     INSTALL <-->|"release/image and script retrieval"| GITHUB
-    INSTALL <-->|"build dependency retrieval"| DEPS
+    DEPS -->|"offline build dependency archives"| SINGLE
+    SINGLE -->|"container image publication / release artifacts"| GITHUB
     LIVE <-->|"remote administration and access"| TAIL
     MCP <-->|"approved agent interactions"| GPT
     MCP <-->|"approved agent interactions"| MUSE
@@ -207,7 +209,7 @@ erDiagram
     FORUM_EVENTS ||--o{ FORUM_DAILY : "rolled up by"
 ```
 
-**Grounding:** the forum schema and console behavior are documented in `docs/architecture.md` in this repository. `FORUM_DAILY` is a Timescale continuous aggregate over `FORUM_EVENTS). `MAIL_USER_ROLES.james_username` is not a foreign key to `USERS). `RTHEORY_CHUNKS.embedding` is vector(768) when pgvector is available, with a text fallback in the documented implementation.
+**Grounding:** the forum schema and console behavior are documented in `docs/architecture.md` in this repository. `FORUM_DAILY` is a Timescale continuous aggregate over `FORUM_EVENTS`. `MAIL_USER_ROLES.james_username` is not a foreign key to `USERS`. `RTHEORY_CHUNKS.embedding` is vector(768) when pgvector is available, with a text fallback in the documented implementation.
 
 ### 4.2 Live artifact embedding store
 
@@ -327,7 +329,6 @@ erDiagram
     RECORD ||--o{ CR_ACCEPTANCE_TEST : defines
     EVIDENCE ||--o{ RAD_EVIDENCE_PAYLOAD : structured_as
     RECORD ||--o{ RAD_EVIDENCE_PAYLOAD : scoped_to
-    RECORD ||--o{ SYNC_OPERATION : may_trigger
 ```
 
 **Prototype model notes:**
