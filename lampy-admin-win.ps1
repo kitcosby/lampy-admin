@@ -1117,7 +1117,13 @@ try {
                 $checkPs.Dispose()
                 if ($startupCheck.ok) {
                     Write-Output "Lampy Admin v2 running at http://127.0.0.1:$port/  (identity verified -- Ctrl+C to stop)"
-                    if (-not $NoBrowser) { Start-Process "http://127.0.0.1:$port/" }
+                    if (-not $NoBrowser) {
+                        # Browser launch is best-effort only: in non-interactive
+                        # contexts (WMI/scheduled launches) Start-Process can
+                        # throw, and that must never take the server down.
+                        try { Start-Process "http://127.0.0.1:$port/" -ErrorAction Stop }
+                        catch { Write-Output "note: could not open a browser ($($_.Exception.Message)); open http://127.0.0.1:$port/ manually" }
+                    }
                 } else {
                     Write-Output "ERROR: startup guard failed on port ${port}: $($startupCheck.message)"
                     Write-Output "Refusing to serve: the listener on this port is not provably this app. Stopping."
