@@ -43,3 +43,17 @@ from here; do not edit both copies.
 - `lampy-ollama-pull-fg.sh` — a **source copy only**. The live copy is
   installed in the distro (run by the `ollama-pull` supervisor program);
   editing this copy changes nothing until it is deliberately installed.
+
+## PG freshness sync (round 2, 2026-12-18)
+
+The PG panel's freshness badges are actionable. When the R Theory copy
+computes **BEHIND**, its card shows a **Sync PG from SQLite** button
+(with an in-UI confirm). The sync companion is
+`/usr/local/bin/lampy-pg-sync.py` (source copy in this folder,
+`lampy-pg-sync.py`): insert-only SQLite -> PostgreSQL merge by primary /
+stable unique key, with a per-table `pg_dump` backup under
+`/root/pg-sync-backups/` before any table is modified, and a per-table
+JSON report shown in the panel. It never updates or deletes PG rows, and
+it is idempotent (a second run inserts 0). Bible never gets the button:
+PostgreSQL is the live Bible database, `bible_v2.db` is a frozen
+snapshot, and the companion refuses the bible direction outright.

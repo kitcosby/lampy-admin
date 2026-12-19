@@ -472,16 +472,42 @@ function Get-PgFreshness {
         $labels = @("books", "verses", "words", "kjv_words")
         for ($i = 0; $i -lt 4; $i++) { $bbPairs += @{ label = $labels[$i]; pg = [int]$bbPgJ.rows[0][$i]; sqlite = $bbSq[$i] } }
     }
+    $rtVerdict = Get-FreshVerdict $rtPairs
+    $bbVerdict = Get-FreshVerdict $bbPairs
     return @{
         rtheory = @{ pgDb = "rtheory"; sqlitePath = "/opt/rtheory/rtheory.db";
-                     tables = $rtPairs; verdict = (Get-FreshVerdict $rtPairs);
+                     tables = $rtPairs; verdict = $rtVerdict;
+                     syncAvailable = ($rtVerdict -eq "BEHIND");
+                     syncDisabledReason = $null;
                      error = $rtPgJ.error }
         bible = @{ pgDb = "bible"; sqlitePath = "/opt/bible/bible_v2.db";
-                   tables = $bbPairs; verdict = (Get-FreshVerdict $bbPairs);
+                   tables = $bbPairs; verdict = $bbVerdict;
+                   syncAvailable = $false;
+                   syncDisabledReason = "Sync disabled: PostgreSQL is the live Bible database, and bible_v2.db is a historical snapshot.";
                    error = $bbPgJ.error }
     }
     } catch {
         return @{ rtheory = @{ error = $_.Exception.Message }; bible = @{ error = $_.Exception.Message } }
+    }
+}
+
+function Invoke-PgSync($db) {
+    # The sync companion is deliberately narrow: rtheory only, insert-only,
+    # with a pg_dump backup before any table it modifies. Bible is refused
+    # here as well as in the companion because PG is its live database.
+    if ($db -eq "bible") {
+        return @{ error = "Sync disabled for bible: PostgreSQL is the live Bible database." }
+    }
+    if ($db -ne "rtheory") {
+        return @{ error = "PG sync is available only for rtheory." }
+    }
+    $req = @{ database = $db } | ConvertTo-Json -Compress
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($req))
+    $out = Invoke-Distro "echo $b64 | base64 -d | /usr/local/bin/lampy-pg-sync.py"
+    try {
+        return ($out | ConvertFrom-Json)
+    } catch {
+        return @{ error = "lampy-pg-sync.py returned unparseable output: $($_.Exception.Message)"; raw = $out }
     }
 }
 
@@ -568,6 +594,7 @@ details summary{cursor:pointer;color:#9ecbff;font-size:13px;margin:6px 0}
 <div class="card">
 <h3 style="margin-top:0">Copy freshness (PG vs live SQLite source, computed at load)</h3>
 <div class="fresh" id="pgfresh"><div>Loading...</div></div>
+<div id="pgsync-report" style="margin-top:12px"></div>
 <h3>Databases</h3>
 <div id="pggroups"><div>Loading...</div></div>
 <div style="margin:10px 0">
@@ -744,9 +771,44 @@ async function loadPgFresh(){
     let h='<div class="card" style="margin:0"><b>'+title+'</b> <span class="badge '+vb+'">'+esc(d.verdict)+'</span>';
     h+='<div class="note">PG db "'+esc(d.pgDb)+'" vs SQLite '+esc(d.sqlitePath)+'</div><table>';
     d.tables.forEach(t=>{h+='<tr><td>'+esc(t.label)+'</td><td>PG '+t.pg+'</td><td>SQLite '+t.sqlite+'</td><td>'+(t.pg===t.sqlite?'<span class="badge ok">match</span>':(t.pg<t.sqlite?'<span class="badge bad">PG behind</span>':'<span class="badge info">PG ahead</span>'))+'</td></tr>';});
-    return h+'</table></div>';
+    h+='</table>';
+    if(d.syncAvailable){
+      h+='<div style="margin-top:10px"><button id="sync-'+esc(d.pgDb)+'" onclick="syncPg(\''+esc(d.pgDb)+'\')">Sync PG from SQLite</button> <span class="note">Insert-only. A pg_dump backup is taken before each table is modified.</span></div>';
+    } else if(d.syncDisabledReason){
+      h+='<div class="note" style="margin-top:10px">'+esc(d.syncDisabledReason)+'</div>';
+    }
+    return h+'</div>';
   };
   document.getElementById('pgfresh').innerHTML=card('R Theory copy',j.rtheory)+card('Bible copy',j.bible);
+}
+function renderPgSyncReport(j){
+  const box=document.getElementById('pgsync-report');
+  if(!j||j.error&&!j.tables){box.innerHTML='<div class="card" style="margin:0"><b>PG sync</b><div style="color:#ff8d7d">'+esc(j?j.error:'no response')+'</div></div>';return;}
+  let h='<div class="card" style="margin:0"><b>PG sync report: '+esc(j.database)+'</b> <span class="badge '+(j.status==='SYNCED'||j.status==='IN_SYNC'?'ok':'warn')+'">'+esc(j.status)+'</span>';
+  if(j.error)h+='<div style="color:#ff8d7d">'+esc(j.error)+'</div>';
+  if(j.totals)h+='<div class="note">Inserted '+j.totals.inserted+' row(s) across '+j.totals.tables_synced+' table(s); '+j.totals.tables_skipped+' skipped, '+j.totals.tables_not_syncable+' not syncable, '+j.totals.tables_error+' error(s).</div>';
+  h+='<table><tr><th>Table</th><th>SQLite</th><th>PG before</th><th>Inserted</th><th>PG after</th><th>Status / detail</th></tr>';
+  (j.tables||[]).forEach(t=>{
+    let detail=esc(t.status||'');
+    const extra=t.skipped_reason||t.error||'';
+    if(extra)detail+='<div class="note">'+esc(extra)+'</div>';
+    if(t.key)detail+='<div class="note">key: '+esc(t.key.join(', '))+'</div>';
+    if(t.backup)detail+='<div class="note">backup: '+esc(t.backup)+'</div>';
+    (t.warnings||[]).forEach(w=>{detail+='<div class="note">'+esc(w)+'</div>';});
+    h+='<tr><td>'+esc(t.table)+'</td><td>'+esc(t.sqlite_rows)+'</td><td>'+esc(t.pg_rows_before)+'</td><td>'+esc(t.inserted)+'</td><td>'+esc(t.pg_rows_after)+'</td><td>'+detail+'</td></tr>';
+  });
+  box.innerHTML=h+'</table></div>';
+}
+async function syncPg(db){
+  if(!confirm('Sync the '+db+' PostgreSQL copy from SQLite?\n\nThis is insert-only: missing rows are added, and no PostgreSQL row is updated or deleted. A pg_dump backup is taken before each modified table.'))return;
+  const btn=document.getElementById('sync-'+db);if(btn)btn.disabled=true;
+  const box=document.getElementById('pgsync-report');
+  box.innerHTML='<div class="card" style="margin:0"><b>PG sync running for '+esc(db)+'...</b></div>';
+  try{
+    const r=await fetch('/api/pg/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({db:db})});
+    const j=await r.json();renderPgSyncReport(j);
+  }catch(e){renderPgSyncReport({error:String(e)});}
+  await loadPgFresh();
 }
 async function loadPgGroups(){
   const r=await fetch('/api/pg/dbgroups');const j=await r.json();
@@ -966,6 +1028,10 @@ $handler = {
         elseif ($path -eq '/api/pg/freshness' -and $req.HttpMethod -eq 'GET') {
             Send-Json $res (Get-PgFreshness) 6
         }
+        elseif ($path -eq '/api/pg/sync' -and $req.HttpMethod -eq 'POST') {
+            $params = Read-JsonBody $req
+            Send-Json $res (Invoke-PgSync $params.db) 12
+        }
         elseif ($path -eq '/api/pg/info' -and $req.HttpMethod -eq 'GET') {
             $db = $req.QueryString['db']; if (-not $db) { $db = 'postgres' }
             $ver = Invoke-PgQuery $db 'SELECT version() AS version'
@@ -1010,7 +1076,8 @@ foreach ($fn in 'Invoke-Distro','Get-SupervisorStatus','Get-SupervisorStatuses',
                 'Get-HttpdInfo','Invoke-OllamaApi','Get-OllamaModels','Get-OllamaShow',
                 'Invoke-OllamaTest','Start-OllamaPull','Get-OllamaPullStatus',
                 'Remove-OllamaModel','Get-PgDbGroups','Get-FreshVerdict',
-                'Invoke-SqliteCounts','Get-PgFreshness','Send-Json','Read-JsonBody') {
+                'Invoke-SqliteCounts','Get-PgFreshness','Invoke-PgSync',
+                'Send-Json','Read-JsonBody') {
     $iss.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new(
         $fn, (Get-Command $fn).Definition))
 }
