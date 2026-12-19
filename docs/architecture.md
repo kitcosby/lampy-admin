@@ -4,6 +4,8 @@ Living document — update these diagrams when adding features.
 > **Platform-level SAD:** The cross-repository Lampy context diagram and bounded-context ERDs are maintained in [platform-architecture.md](platform-architecture.md). This file is the repository-local SAD for the Lampy administration surface of record — the **Windows admin app v2** — and for this repo's `distro-config/` config-as-code store; consult the platform document for artifact-catalog and QA registry boundaries. The WP23/WP24 registry model is marked prototype there unless production deployment is independently verified.
 >
 > **Rebuilt 2026-12-18 (Wave 1 diagram rebuild)** from the verified Lampy platform SAD (SAD-LAMPY-001, CHECKED live 2026-12-18) and the 2026-12-18 diagram audit. Build order per Kit's rule: ERD first, then DFD, then context diagram last; presentation order below remains context → DFD → ERD.
+>
+> **Updated 2026-12-19 (diagram maintenance):** PR #7 supervisor config-as-code — the `lampy.conf` exclusion is resolved, forum secrets moved to `/root/forum-secrets.env`, `distro-config/` now holds 27 files. See the Config-as-code section, §2 P7/D3, §3 notes and the MANIFEST grounding bullet.
 
 ## The administration surface of record
 
@@ -20,7 +22,7 @@ The repo also contains `console.py` (~53K Flask app plus an embedded asyncssh ad
 
 ### Config-as-code (`distro-config/`)
 
-Since 2026-12-18 (PR #5) this repo also holds `distro-config/`: 25 distro config/wrapper files captured byte-identical from the live distro, with a sha256 manifest (`distro-config/MANIFEST.md`). Apache and James config files deploy **only** through `config_gate.py` (in the **rad-pipeline repo's `tools/`** — verify → deploy → verify, hash-chained evidence, auto-rollback; never hand-copied). Wrapper scripts deploy by manual copy plus restart of the owning supervisor program. Five files are **excluded whole** because they embed live secrets (the supervisor `lampy.conf` forum environment line, and four James XMLs carrying TLS keystore `<secret>` elements) — never redacted-and-committed; they stay distro-only.
+Since 2026-12-18 (PR #5) this repo also holds `distro-config/`: distro config/wrapper files captured byte-identical from the live distro, with a sha256 manifest (`distro-config/MANIFEST.md`) — 27 files since 2026-12-19 (PR #7). Supervisor, Apache and James config files deploy **only** through `config_gate.py` (in the **rad-pipeline repo's `tools/`** — verify → deploy → verify, hash-chained evidence, auto-rollback; never hand-copied). Wrapper scripts deploy by manual copy plus restart of the owning supervisor program. Four files are **excluded whole** because they embed live secrets (four James XMLs carrying TLS keystore `<secret>` elements) — never redacted-and-committed; they stay distro-only. The supervisor `lampy.conf` was the fifth exclusion until 2026-12-19 (PR #7): its `[program:forum]` environment line carried literal `FORUM_DB_PASS` / `FORUM_SECRET_KEY` values, which were moved — unchanged, not rotated — into `/root/forum-secrets.env` (mode 600, root:root, distro-only, never in this repo); the forum program now starts through `wrappers/forum-gunicorn-start.sh`, which sources that file for whichever variable is not already set, and the cleaned config is captured at `supervisor/lampy.conf` (live sha256 95c45130…) and deploys through `config_gate.py --target supervisor`.
 
 ## 1. Context diagram (level 0)
 
@@ -39,7 +41,7 @@ flowchart
         subgraph DISTRO["Lampy WSL distro — hostname ToE, tailnet node lampy (100.123.143.78)"]
             SUP["supervisord — 21 live programs (see §3)"]
             PG[("PostgreSQL 16 — 34 non-template databases (not under supervisord)")]
-            CFG[("Live distro config — apache / james / wrappers")]
+            CFG[("Live distro config — supervisor / apache / james / wrappers")]
         end
         IDE["code-server IDE — Serve :8443, --auth none (canonical admin-app source)"]
     end
@@ -54,7 +56,7 @@ flowchart
     S -.->|"deploy-to-windows.sh: copy to C:/Lampy + hash verify"| KIT
     GH -->|"kitcosby/lampy-admin repo (this repo, incl. distro-config/)"| IDE
     MUSE -->|"SSH keeper route (lampy-ssh2.sh: keeper master → mux → Windows hop)"| DISTRO
-    CFG -.->|"captured byte-identical into distro-config/ (PR #5)"| GH
+    CFG -.->|"captured byte-identical into distro-config/ (PR #5; supervisor PR #7)"| GH
 ```
 
 **Update-source correction:** all GitHub flows for this repo and for the R Theory site run under the active **kitcosby** account. The `cosbykit-afk` account was locked out — FINAL, 2026-11-06, 14 repos dormant — and is **not** a live update source; it is not drawn.
@@ -77,7 +79,7 @@ flowchart
     P7("7.0 Capture and deploy distro config (config-as-code)")
     D1[("D1 PostgreSQL databases (34 non-template)")]
     D2[("D2 SQLite mirrors — rtheory.db (authoritative), bible_v2.db (frozen snapshot)")]
-    D3[("D3 distro-config/ store — 25 captured files + MANIFEST.md (this repo)")]
+    D3[("D3 distro-config/ store — 27 captured files + MANIFEST.md (this repo)")]
     E_SUP["supervisord — 21 programs"]
     E_OLL["Ollama :11434"]
     E_HTTPD["Apache httpd :80"]
@@ -107,8 +109,8 @@ flowchart
     E_IDE -->|"canonical lampy-admin-win.ps1 source"| P6
     P6 -->|"deploy-to-windows.sh: copy to C:/Lampy, hash-verify placed copy"| KIT
     GH -->|"repo clone / pull (kitcosby/lampy-admin)"| E_IDE
-    P7 -->|"byte-identical capture of live apache / james / wrapper files + sha256 manifest"| D3
-    D3 -->|"apache and james config files"| RAD
+    P7 -->|"byte-identical capture of live supervisor / apache / james / wrapper files + sha256 manifest"| D3
+    D3 -->|"supervisor, apache and james config files"| RAD
     RAD -->|"config_gate.py: verify → deploy → verify, hash-chained evidence, auto-rollback"| E_SUP
     D3 -->|"wrapper scripts: manual copy + restart of owning program"| E_SUP
 ```
@@ -131,7 +133,7 @@ Neither the admin app nor this repo's config store owns a database. The admin ap
 | cloudflared | RUNNING | Role undocumented in sources read (SAD OI-6) |
 | codeserver | RUNNING | code-server, distro :8080 behind Serve :8443 |
 | embed-word-variants-recovery | EXITED | One-shot recovery job; EXITED is its normal end state |
-| forum | RUNNING | Forum app, gunicorn :8000 |
+| forum | RUNNING | Forum app, gunicorn :8000 (via `forum-gunicorn-start.sh` since 2026-12-19, PR #7) |
 | gwen-pipeline | RUNNING | Calc-pipeline worker (platform doc §2) |
 | james | RUNNING | Apache James mail |
 | mcp-gateway | RUNNING | MCP gateway v2.1.0, 35 tools |
@@ -236,7 +238,7 @@ erDiagram
     FORUM_EVENTS ||--o{ FORUM_DAILY : "rolled up by"
 ```
 
-Forum-schema notes (unchanged from the previous revision): the console code creates two tables in the forum database — `mail_user_roles` (W-4b) and `rtheory_chunks` (R Theory vectorization). `forum_daily` is a TimescaleDB continuous-aggregate materialized view over `forum_events`. `ai.vectorizer` is the pgAI catalog the worker tab reads. `CONFIG_CAPTURE` is not a database table: it models one row of `distro-config/MANIFEST.md` per captured file (25 rows; deploy route is `config_gate.py` for apache/james files, manual copy + restart for wrappers). The five secret-bearing files excluded from capture are listed in the manifest and have no `CONFIG_CAPTURE` row.
+Forum-schema notes (unchanged from the previous revision): the console code creates two tables in the forum database — `mail_user_roles` (W-4b) and `rtheory_chunks` (R Theory vectorization). `forum_daily` is a TimescaleDB continuous-aggregate materialized view over `forum_events`. `ai.vectorizer` is the pgAI catalog the worker tab reads. `CONFIG_CAPTURE` is not a database table: it models one row of `distro-config/MANIFEST.md` per captured file (27 rows; deploy route is `config_gate.py` for supervisor/apache/james files, manual copy + restart for wrappers). The four secret-bearing files excluded from capture are listed in the manifest and have no `CONFIG_CAPTURE` row.
 
 ## Grounding notes
 
@@ -269,7 +271,7 @@ Forum-schema notes (unchanged from the previous revision): the console code crea
 - OBSERVED (`lampy-admin-win.ps1`) — v1 text SUPERSEDED by v2 (2026-12-18): the file originally observed at commit 7a3ccf02 (2026-10-13) was a single-file Windows dashboard — `System.Net.HttpListener` bound to `http://127.0.0.1:8899/` only, requests dispatched to a PowerShell runspace pool (12-concurrent HTTP serving). **v2 (built/deployed 2026-12-18) binds `127.0.0.1:8900` only, with no auth by Kit's ruling; 8899 is held by artifact-catalog-web via wslrelay.** Current source header: `[-Port 8900] [-Distro lampy]`, `LAMPY_ADMIN_PORT` override, default 8900.
 - OBSERVED (`lampy-admin-win.ps1`): service model differs from the console's — six services (`apache2`, `ollama`, `forum`, `bible`, `codeserver` via `supervisorctl -c /etc/supervisor/conf.d/lampy.conf`, and `postgres` via `pg_ctl` as the postgres user, explicitly "not under supervisord"); all commands run as root inside the distro via `wsl -d lampy -u root -- bash -c`; the script fails fast when the distro is not visible to the current Windows user (WSL distros are per-user, HKCU). (v2's Services panel covers all supervisor programs in the §3 inventory, grouped Core / Bible family / Gateway + Mail / Infrastructure, plus PostgreSQL — SAD §4.9.)
 - OBSERVED (`lampy-admin-win.ps1`): a PostgreSQL admin panel posts to `/api/pg/psql`; the command is base64-piped through `wsl.exe` to the distro's psql as the postgres user against the operator-selected database — no credentials or database of its own. (v2's helper is `/usr/local/bin/lampy-pg.py` over the Unix socket — SAD §4.9.)
-- OBSERVED (distro-config/MANIFEST.md, PR #5, 2026-12-18): 25 files captured byte-identical with sha256 per file — apache/ (2, deploy via `config_gate.py --target apache`), james/ (9, `config_gate.py --target james`), wrappers/ (14, manual copy + restart of the owning program). Excluded whole for embedded secrets: `/etc/supervisor/conf.d/lampy.conf` (live sha256 recorded in the manifest so drift is still detectable) and four James XMLs with active `<secret>` elements. `config_gate.py` lives in the rad-pipeline repo's `tools/` (PR #4 merged, 2026-12-18).
+- OBSERVED (distro-config/MANIFEST.md, PR #5 2026-12-18, updated PR #7 2026-12-19): 27 files captured byte-identical with sha256 per file — supervisor/ (1, deploy via `config_gate.py --target supervisor`), apache/ (2, `config_gate.py --target apache`), james/ (9, `config_gate.py --target james`), wrappers/ (15, manual copy + restart of the owning program; includes the new `forum-gunicorn-start.sh`, the forum program's live supervisor entrypoint since 2026-12-19, which sources `/root/forum-secrets.env` (mode 600, root:root, distro-only) for `FORUM_DB_PASS` / `FORUM_SECRET_KEY` when not already set). Excluded whole for embedded secrets: four James XMLs with active `<secret>` elements only — the former fifth exclusion, `/etc/supervisor/conf.d/lampy.conf`, was RESOLVED 2026-12-19 (PR #7): the forum credentials moved unchanged into `/root/forum-secrets.env`, the `environment=` line was removed, and the cleaned config (live sha256 95c4513021fb9b3eb8632edc448ee96208d78ad86696a2e6db603ba73b707046) is captured at `supervisor/lampy.conf`. `config_gate.py` lives in the rad-pipeline repo's `tools/` (PR #4 merged, 2026-12-18).
 
 ## Relationship to the other repo
 

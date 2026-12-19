@@ -120,7 +120,7 @@ flowchart LR
     INSTALL <-->|"release/image and script retrieval"| GITHUB
     DEPS -->|"offline build dependency archives"| SINGLE
     SINGLE -->|"container image publication / release artifacts"| GITHUB
-    GITHUB -->|"kitcosby/lampy-admin repo, incl. distro-config/ (25 captured files)"| LIVE
+    GITHUB -->|"kitcosby/lampy-admin repo, incl. distro-config/ (27 captured files)"| LIVE
     LIVE -.->|"distro-config/ capture: live apache / james / wrapper files, byte-identical + sha256 manifest"| GITHUB
     RAD -->|"deploy_gate.py — the ONLY production path for gateway.py / app_v2.py (verify-deploy-verify, hash-chained evidence)"| MCP
     RAD -->|"config_gate.py — verify-deploy-verify for distro-config/ apache + james files"| LIVE
@@ -140,7 +140,7 @@ flowchart LR
 5. **IDE contract:** code-server runs in-distro on :8080, exposed tailnet-only via Serve at `https://lampy.taila7a335.ts.net:8443/`, with `--auth none` by Kit's ruling — tailnet membership is the credential.
 6. **Calc pipeline and training:** Muse's automation submits jobs via `pipeline_client.py` (Muse VM) into `calc_jobs` (PG `gwen_training`), executed by `gwen-pipeline`; client exit 3 = TRANSPORT_ERROR, never substituted with a local run. The training system in the same database is a **class of two — Gwen and Dee** — under the retooled manual (31 tasks / 104 steps, 2026-12-18) with a study-group driver.
 7. **Access route:** Muse reaches the distro over the keeper SSH route (SAD §4.12): Path A keeper ControlMaster → Path B `lampy-ssh-mux.sh` → Path C Windows hop, via `lampy-ssh2.sh`, to the distro's own tailnet node (Serve :22 → `sshd-lampy` 127.0.0.1:2222). No stale host addresses or portproxy model are drawn.
-8. **Config-as-code:** 25 distro config/wrapper files are captured byte-identical into this repo's `distro-config/` (PR #5, 2026-12-18). Apache/James files deploy only through `config_gate.py` (rad-pipeline `tools/`, PR #4); wrappers deploy by manual copy + restart. Five secret-bearing files are excluded whole and stay distro-only.
+8. **Config-as-code:** 27 distro config/wrapper files are captured byte-identical into this repo's `distro-config/` (PR #5, 2026-12-18; supervisor config added PR #7, 2026-12-19). Supervisor/Apache/James files deploy only through `config_gate.py` (rad-pipeline `tools/`, PR #4); wrappers deploy by manual copy + restart. Four secret-bearing files (James XMLs with TLS keystore `<secret>` elements) are excluded whole and stay distro-only. The supervisor `lampy.conf` exclusion was resolved 2026-12-19 (PR #7): the forum credentials it carried moved unchanged into `/root/forum-secrets.env` (mode 600, root:root, distro-only), the forum program starts through `wrappers/forum-gunicorn-start.sh`, and the cleaned config is captured at `supervisor/lampy.conf`.
 9. **Artifact catalog:** metadata discovery and embedding retrieval are separate persistence concerns. The metadata catalog's SQLite schema was not available for direct inspection during this revision. Do not infer its internal tables from the PostgreSQL embedding schema.
 10. **Bug/CR system:** the registry and signed authority components shown in the QA boundary reflect inspected WP23/WP24 source in a disposable workspace. Production deployment and trust qualification are not established here. Dashed lines are intentional.
 11. **Repository roles:** installer and dependency repositories are build/provisioning inputs, not runtime databases. The `lampy-single` container image is a separate build artifact and is deliberately not drawn as the live runtime. All GitHub flows run under the active **kitcosby** account; the locked-out `cosbykit-afk` account (FINAL, 2026-11-06) is not a platform source and is not drawn.
@@ -154,7 +154,7 @@ flowchart LR
 | Calc jobs and training manual | Live Lampy PostgreSQL `gwen_training` — `calc_jobs`, `manual.tasks` / `manual.steps` (31 / 104), `manual.reports` | CHECKED live 2026-12-18 (SAD §4.8, §6.2) | One database, two domains: pipeline jobs and the Gwen/Dee class-of-two manual. See ERD §4.5. |
 | Gateway tokens, tiers, mail identity bindings | `tokens.json`, /home/mcpgw/gateway (mcpgw-owned, mode 600, written in place) | CHECKED live 2026-12-18 (SAD §4.4) | Sole authority for gateway auth. Never config-as-code material. |
 | James accounts and mailboxes | James JPA store under /opt/james | CHECKED live 2026-12-18 (SAD §4.5, §6.4) | Sole authority for mail; no per-user maildir exists to inspect. |
-| Distro configuration (apache, James XML, wrappers) | This repo's `distro-config/` — 25 files + sha256 MANIFEST.md | OBSERVED (PR #5, 2026-12-18) | Apache/James files deploy only via `config_gate.py`; 5 secret-bearing files excluded whole, distro-only. See ERD §4.6. |
+| Distro configuration (supervisor, apache, James XML, wrappers) | This repo's `distro-config/` — 27 files + sha256 MANIFEST.md | OBSERVED (PR #5, 2026-12-18; PR #7, 2026-12-19) | Supervisor/Apache/James files deploy only via `config_gate.py`; 4 secret-bearing James XMLs excluded whole, distro-only; forum secrets live in `/root/forum-secrets.env` (distro-only). See ERD §4.6. |
 | Artifact metadata and source locations | Local SQLite metadata catalog | Catalog service is observed; internal SQLite schema was not readable in this review | Treat as an opaque metadata service until schema is inspected through an authorized read path. |
 | Artifact text chunks and vectors | `artifact_catalog.public.artifact_embedding_store` | LIVE SCHEMA OBSERVED | Separate PostgreSQL database; no FK to the metadata catalog or bug registry is asserted. |
 | Bug/CR records, events, evidence, relations, mappings, sync, chain | WP23/WP24 registry implementation | PROTOTYPE source inspected in disposable QA workspace | Do not label as live production schema until live deployment and migration are independently verified. |
@@ -439,12 +439,12 @@ erDiagram
 
 ### 4.6 Config-as-code — `distro-config/` and the config gate
 
-Not a database: a file-level model of this repo's `distro-config/` store (25 files, PR #5) and its deployment paths. One manifest row per captured file; the five excluded secret-bearing files have no row.
+Not a database: a file-level model of this repo's `distro-config/` store (27 files, PR #5 + PR #7) and its deployment paths. One manifest row per captured file; the four excluded secret-bearing files have no row.
 
 ```mermaid
 erDiagram
     CONFIG_CAPTURE {
-        string repo_path PK "apache/ james/ wrappers/"
+        string repo_path PK "supervisor/ apache/ james/ wrappers/"
         string distro_path
         string sha256
         string owning_program
@@ -460,10 +460,10 @@ erDiagram
         string entry_hash
         string previous_hash
     }
-    CONFIG_CAPTURE ||--o{ GATE_EVIDENCE : "deployed through (apache/james rows only)"
+    CONFIG_CAPTURE ||--o{ GATE_EVIDENCE : "deployed through (supervisor/apache/james rows only)"
 ```
 
-**Grounding:** `distro-config/MANIFEST.md` records each captured file's distro path and sha256 and its deploy route: apache/ and james/ files through `config_gate.py` (rad-pipeline `tools/`, PR #4 — verify → deploy → verify, hash-chained evidence chain of its own, auto-rollback; the gate's live James deploy proof is deferred to the first real James config change, dry-runs only until then), wrappers/ by manual copy + restart of the owning supervisor program. Excluded whole: `/etc/supervisor/conf.d/lampy.conf` (literal forum credentials in its `environment=` line; live sha256 recorded in the manifest so drift is still detectable) and four James XMLs with active TLS keystore `<secret>` elements. Credential stores (`tokens.json`, `*.env`, keystores) are never config-as-code material.
+**Grounding:** `distro-config/MANIFEST.md` records each captured file's distro path and sha256 and its deploy route: supervisor/, apache/ and james/ files through `config_gate.py` (rad-pipeline `tools/`, PR #4 — verify → deploy → verify, hash-chained evidence chain of its own, auto-rollback; the gate's live James deploy proof is deferred to the first real James config change, dry-runs only until then), wrappers/ by manual copy + restart of the owning supervisor program. Excluded whole: four James XMLs with active TLS keystore `<secret>` elements. `/etc/supervisor/conf.d/lampy.conf` was excluded whole until 2026-12-19 (literal forum credentials in its `environment=` line); PR #7 moved those values unchanged into `/root/forum-secrets.env` (mode 600, root:root, distro-only), the forum program now starts via `wrappers/forum-gunicorn-start.sh`, and the cleaned config is captured at `supervisor/lampy.conf` (sha256 95c45130…). Credential stores (`tokens.json`, `*.env`, keystores) are never config-as-code material.
 
 ## 5. Operational and authority constraints
 
@@ -471,7 +471,7 @@ erDiagram
 - PostgreSQL write operations, filesystem writes, service control, inbox publication/acknowledgement, dump/restore verification, and privileged shell execution each have distinct tool contracts and authorization requirements.
 - The MCP gateway's read/write tools do not imply that all databases or operations are writable. The write path is constrained by token scope (tier Full / Data / Read-only), server-side toggle, and operation validation.
 - **Tailnet is the perimeter.** Mail is tailnet-only (Kit's ruling, 2026-12-09); the IDE's `--auth none` and the admin app's no-auth loopback bind are Kit's rulings on the same basis — do not re-raise either unless the bind or threat model changes.
-- **Production changes to `gateway.py` / `app_v2.py` go only through `deploy_gate.py`** (rad-pipeline `tools/`), and **distro config changes in `distro-config/` (apache/james) go only through `config_gate.py`** — both verify-deploy-verify with hash-chained evidence. No side-channel production edits.
+- **Production changes to `gateway.py` / `app_v2.py` go only through `deploy_gate.py`** (rad-pipeline `tools/`), and **distro config changes in `distro-config/` (supervisor/apache/james) go only through `config_gate.py`** — both verify-deploy-verify with hash-chained evidence. No side-channel production edits.
 - Mail-first coordination: lanes check their own James inbox, accept instructions only From kit@/claude@, verify from source, and report by mail. Gateway mail sends carry the server-side bound identity; kit@/claude@ are hard-refused as gateway-mail identities.
 - Do not automatically replay an operation whose outcome is ambiguous. Verify state independently before retrying.
 - The registry prototype's local integrity chain is not an external witness, production trust anchor, or proof of production deployment.
