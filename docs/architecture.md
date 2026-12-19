@@ -1,165 +1,149 @@
 Living document — update these diagrams when adding features.
 # lampy-admin — Architecture
 
-> **Platform-level SAD:** The cross-repository Lampy context diagram and bounded-context ERDs are maintained in [platform-architecture.md](platform-architecture.md). This file remains the repository-local SAD for the `lampy-admin` console and its Windows companion; consult the platform document for artifact-catalog and QA registry boundaries. The WP23/WP24 registry model is marked prototype there unless production deployment is independently verified.
+> **Platform-level SAD:** The cross-repository Lampy context diagram and bounded-context ERDs are maintained in [platform-architecture.md](platform-architecture.md). This file is the repository-local SAD for the Lampy administration surface of record — the **Windows admin app v2** — and for this repo's `distro-config/` config-as-code store; consult the platform document for artifact-catalog and QA registry boundaries. The WP23/WP24 registry model is marked prototype there unless production deployment is independently verified.
+>
+> **Rebuilt 2026-12-18 (Wave 1 diagram rebuild)** from the verified Lampy platform SAD (SAD-LAMPY-001, CHECKED live 2026-12-18) and the 2026-12-18 diagram audit. Build order per Kit's rule: ERD first, then DFD, then context diagram last; presentation order below remains context → DFD → ERD.
 
-Lampy administration console. A Flask web app (`console.py`, ~53K) plus an embedded asyncssh admin server that runs inside the `lampy` WSL distro as a supervisord program named `console` (root, `/opt/lampy-console`), bound to distro-localhost `127.0.0.1:8090` for the web UI (configurable via `CONSOLE_BIND`/`CONSOLE_PORT`) and `127.0.0.1:8022` for SSH admin. It gives Kit browser and terminal control of the whole Lampy forum stack — service health and restarts, forum browsing and posting, a generic PostgreSQL database browser, mail via Apache James (IMAP/SMTP plus the WebAdmin API), Ollama model management and Gwen chat, httpd admin, R Theory site deployment plus parse/vectorize/search, and console self-updates — with no Docker and no WSL terminal needed.
+## The administration surface of record
 
-**2026-10-24 revision:** the repo gained a second, Windows-side administration tool — `lampy-admin-win.ps1` (commit 7a3ccf02, 2026-10-13), a single-file dashboard that runs on the Windows host, serves `http://127.0.0.1:8899/` via `HttpListener`, and administers the same distro by running commands as root through `wsl.exe`. It is drawn below as process 11.0; it owns no database and does not replace the console.
+The administration surface of record is the **Windows admin app v2**: `lampy-admin-win.ps1`, a single-file PowerShell application (.NET HttpListener) that Kit runs non-elevated, as the Windows user who owns the distro, on Kit's laptop. It binds **`127.0.0.1:8900` only** and has **no token or other auth — by Kit's ruling (2026-12-18)**; Windows loopback is the boundary, and the exposure that implies was stated to and accepted by Kit. Do not re-raise unless the bind or threat model changes.
 
-Console authentication **shares** the forum database: accounts are created by the forum app's `/register` and live in the forum `users` table with werkzeug password hashes; the console only verifies credentials against that table and keeps `{id, username, is_admin}` in the signed Flask session. Admin-gated areas require the forum `is_admin` flag. There is no separate account store.
+- **Port history:** v1 served `127.0.0.1:8899`. Port 8899 is now held by the `artifact-catalog-web` supervisor program via wslrelay. Any reference to the admin dashboard at 8899 is superseded.
+- **Canonical source:** the distro IDE workspace copy (`/workspace/lampy-admin/lampy-admin-win.ps1` in the distro) is canonical since 2026-12-18; deployment to Windows is via `deploy-to-windows.sh` (copies to `C:\Lampy\`, hash-verifies the placed copy). This repo's copy is the version-controlled record of that source.
+- **Mechanics:** control operations shell out to `wsl.exe` (which bypasses TCP); quote-bearing payloads are base64-wrapped; read probes (Ollama, httpd mod_status) use WSL localhost forwarding, which **works** as of the 2026-12-18 v2 audit. The app self-checks `/api/identity` (app id + per-run nonce) after binding; a bind conflict exits loudly.
+- **Panels:** IPconfig (host/distro addressing + forwarding health); Services (all supervisor programs + PostgreSQL, §3 inventory); HTTPD (read-only route/status view); Ollama (models, pull via the `ollama-pull` supervisor program, delete behind a two-step confirm); PG (database grouping, live SQLite↔PG freshness badges, the insert-only backup-first sync action — refused outright for `bible`, where PG is authoritative and ahead — plus a query box and psql console as PG superuser via `/usr/local/bin/lampy-pg.py` over the Unix socket, single-statement guard, shell escapes blocked, database name strictly validated).
+
+### Status of the in-distro Flask console (`console.py`)
+
+The repo also contains `console.py` (~53K Flask app plus an embedded asyncssh admin server, `deploy/lampy-console.supervisor.conf` for a supervisord program named `console`, web `127.0.0.1:8090`, SSH admin `127.0.0.1:8022`). **It is not the centre of this architecture and is not drawn as a live system:** the SAD's CHECKED 2026-12-18 live supervisor inventory (21 programs, §3) contains **no `console` program**. Kit's 2026-12-18 ruling was to extend the PowerShell app (v2), not the in-distro Flask console and not a hybrid. The console code, its forum-auth-sharing design, and its feature tabs are therefore recorded in the Grounding notes as **code-level observations of a non-live component**; where those notes conflict with §§1–3 (live status, ports, update sources, host addresses, service inventory), §§1–3 and the SAD govern. The stale constants still present in that code (`updater.py` / `theory_updater.py` pointing at the locked-out `cosbykit-afk` account, `windowstools.py` pointing at a superseded host address and a portproxy model, `stack.py`'s 7-service model) are code defects noted here, not architecture.
+
+### Config-as-code (`distro-config/`)
+
+Since 2026-12-18 (PR #5) this repo also holds `distro-config/`: 25 distro config/wrapper files captured byte-identical from the live distro, with a sha256 manifest (`distro-config/MANIFEST.md`). Apache and James config files deploy **only** through `config_gate.py` (in the **rad-pipeline repo's `tools/`** — verify → deploy → verify, hash-chained evidence, auto-rollback; never hand-copied). Wrapper scripts deploy by manual copy plus restart of the owning supervisor program. Five files are **excluded whole** because they embed live secrets (the supervisor `lampy.conf` forum environment line, and four James XMLs carrying TLS keystore `<secret>` elements) — never redacted-and-committed; they stay distro-only.
 
 ## 1. Context diagram (level 0)
 
+The system boundary is the **tailnet** (SAD §3.1): tailnet membership is the platform's security perimeter. The Windows host and the WSL distro are the system's **own hosts**, drawn as containers — not as external actors. The distro is its own Tailscale node (`lampy`, 100.123.143.78; the distro's own hostname is `ToE`); the Windows host is Kit's **laptop** (formerly "toetop", 100.84.178.5).
+
 ```mermaid
 flowchart
-    E1["Kit — admin operator (browser, SSH)"]
-    E2["Forum users"]
-    E3["Forum PostgreSQL database"]
-    E4["Supervisord"]
-    E5["Ollama"]
-    E6["Apache James mail server"]
-    E7["Apache httpd"]
-    E8["GitHub"]
-    E9["Windows host"]
-    E10["Lampy WSL distro (via wsl.exe)"]
-    S("0 Lampy admin console")
-    E1 -->|"logon credentials and admin commands"| S
-    S -->|"admin pages, JSON APIs, and chat replies"| E1
-    E2 -->|"forum account credentials and forum requests"| S
-    S -->|"forum pages, signup results, and forum posts"| E2
-    S -->|"SQL reads and writes (forum and dbadmin roles)"| E3
-    E3 -->|"rows and query results"| S
-    S -->|"service start, stop, and restart requests"| E4
-    E4 -->|"service state and log tails"| S
-    S -->|"model API calls and chat requests"| E5
-    E5 -->|"model data, embeddings, and chat replies"| S
-    S -->|"IMAP, SMTP, and WebAdmin calls"| E6
-    E6 -->|"messages, users, queues, and mailboxes"| S
-    S -->|"status, configtest, and vhost queries; restart directives"| E7
-    E7 -->|"status, vhosts, modules, and logs"| S
-    S -->|"release, tag, and commit queries"| E8
-    E8 -->|"release tarballs and site-dist files"| S
-    S -->|"portproxy configuration changes over SSH"| E9
-    E9 -->|"port forward state"| S
-    E1 -->|"dashboard requests (Windows browser)"| S
-    S -->|"dashboard pages and psql results"| E1
-    S -->|"wsl.exe service and psql commands (Windows dashboard)"| E10
-    E10 -->|"service state and psql output"| S
+    KIT["Kit — owner / operator"]
+    GH["GitHub — kitcosby account (lampy-admin, r-theory-rewrite, rad-pipeline)"]
+    MUSE["Muse — operator (Muse VM)"]
+
+    subgraph TAILNET["Tailnet — trust boundary (taila7a335.ts.net)"]
+        subgraph WIN["Windows host — Kit's laptop (100.84.178.5)"]
+            S("0 Windows admin app v2 — lampy-admin-win.ps1, 127.0.0.1:8900, no auth (Kit's ruling)")
+        end
+        subgraph DISTRO["Lampy WSL distro — hostname ToE, tailnet node lampy (100.123.143.78)"]
+            SUP["supervisord — 21 live programs (see §3)"]
+            PG[("PostgreSQL 16 — 34 non-template databases (not under supervisord)")]
+            CFG[("Live distro config — apache / james / wrappers")]
+        end
+        IDE["code-server IDE — Serve :8443, --auth none (canonical admin-app source)"]
+    end
+
+    KIT -->|"dashboard requests (Windows browser, loopback)"| S
+    S -->|"dashboard pages, panel data, psql results"| KIT
+    S -->|"wsl.exe control commands as root (supervisorctl, pg_ctl); localhost-forwarded probes"| SUP
+    SUP -->|"program state and log tails (21 programs)"| S
+    S -->|"PG queries and insert-only sync via lampy-pg.py / lampy-pg-sync.py (superuser, socket)"| PG
+    PG -->|"rows, freshness badges, sync reports (bible sync refused)"| S
+    IDE -->|"canonical source edited in distro workspace"| S
+    S -.->|"deploy-to-windows.sh: copy to C:/Lampy + hash verify"| KIT
+    GH -->|"kitcosby/lampy-admin repo (this repo, incl. distro-config/)"| IDE
+    MUSE -->|"SSH keeper route (lampy-ssh2.sh: keeper master → mux → Windows hop)"| DISTRO
+    CFG -.->|"captured byte-identical into distro-config/ (PR #5)"| GH
 ```
+
+**Update-source correction:** all GitHub flows for this repo and for the R Theory site run under the active **kitcosby** account. The `cosbykit-afk` account was locked out — FINAL, 2026-11-06, 14 repos dormant — and is **not** a live update source; it is not drawn.
+
+**Access-route correction:** Muse's automation reaches the distro over the keeper SSH route (SAD §4.12): Path A keeper ControlMaster → Path B `lampy-ssh-mux.sh` → Path C Windows hop, all via `lampy-ssh2.sh`, targeting the distro's own tailnet node (Serve :22 → `sshd-lampy` at 127.0.0.1:2222). The old `kitco@100.124.30.78` address and the `netsh portproxy` refresh model are superseded and are not drawn.
 
 ## 2. Level-1 data flow diagram
 
 ```mermaid
 flowchart
-    E1["Kit — admin operator (browser, SSH)"]
-    E2["Forum users"]
-    E3["Forum PostgreSQL database"]
-    E4["Supervisord"]
-    E5["Ollama"]
-    E6["Apache James mail server"]
-    E7["Apache httpd"]
-    E8["GitHub"]
-    E9["Windows host"]
-    P1("1.0 Authenticate user")
+    KIT["Kit — owner / operator"]
+    GH["GitHub — kitcosby account"]
+    RAD["rad-pipeline repo tools/ — config_gate.py, deploy_gate.py"]
+    P1("1.0 Serve dashboard and verify identity")
     P2("2.0 Control stack services")
-    P3("3.0 Read and write forum content")
-    P4("4.0 Browse databases")
-    P5("5.0 Manage mail")
-    P6("6.0 Manage Ollama models and Gwen chat")
-    P7("7.0 Check and apply updates")
-    P8("8.0 Administer Apache httpd")
-    P9("9.0 Manage Windows port forwards")
-    P10("10.0 Parse and index R Theory site")
-    P11("11.0 Serve Windows admin dashboard")
-    D1[("D1 Forum database")]
-    D2[("D2 Settings and model-override files")]
-    D3[("D3 Mail credential vault (in-memory)")]
-    D4[("D4 Deployed console files")]
-    D5[("D5 Deployed R Theory site")]
-    D6[("D6 PostgreSQL databases (dbadmin role)")]
-    D7[("D7 Pending-action tokens (in-memory)")]
-    D8[("D8 Gwen audit log")]
-    E1 -->|"username and password"| P1
-    E2 -->|"username and password"| P1
-    P1 -->|"user row lookup"| D1
-    D1 -->|"user row (id, username, is_admin, password_hash)"| P1
-    P1 -->|"signed session (id, username, is_admin)"| E1
-    P1 -->|"signed session"| E2
-    E2 -->|"registration details"| P1
-    P1 -->|"new forum account (is_admin=false)"| D1
-    E1 -->|"service control requests (web and SSH)"| P2
-    P2 -->|"service start, stop, and restart requests"| E4
-    E4 -->|"service state and log tails"| P2
-    P2 -->|"health cards, control results, and log pages"| E1
-    E1 -->|"forum browse and write requests"| P3
-    E2 -->|"forum browse and write requests"| P3
-    P3 -->|"SELECT, INSERT, UPDATE statements"| D1
-    D1 -->|"categories, threads, posts, events, docs, metrics"| P3
-    P3 -->|"forum pages and write confirmations"| E1
-    P3 -->|"forum pages and write confirmations"| E2
-    P3 -->|"pg_dump forum backup"| E1
-    E1 -->|"schema and SQL requests"| P4
-    P4 -->|"DBADMIN queries (30s statement timeout)"| D6
-    D6 -->|"schemas, tables, rows, CSV data"| P4
-    P4 -->|"result grids and CSV export"| E1
-    E1 -->|"mail credentials and mail actions"| P5
-    P5 -->|"mail credentials"| D3
-    D3 -->|"stored credentials"| P5
-    P5 -->|"IMAP queries and outgoing messages"| E6
-    E6 -->|"messages"| P5
-    P5 -->|"WebAdmin user, queue, mailbox calls"| E6
-    E6 -->|"users, queues, mailboxes"| P5
-    P5 -->|"mail role assignments"| D1
-    D1 -->|"mail roles"| P5
-    P5 -->|"mail pages and compose results"| E1
-    E1 -->|"model actions and chat messages"| P6
-    P6 -->|"model list, pull, delete, and test-chat requests"| E5
-    P6 -->|"chat requests with tool calls"| E5
-    E5 -->|"model data and chat replies"| P6
-    P6 -->|"pending-action token"| D7
-    D7 -->|"token record"| P6
-    P6 -->|"pending-action proposal"| E1
-    E1 -->|"token confirmation"| P6
-    P6 -->|"confirmed control directives"| P2
-    P6 -->|"model override name"| D2
-    D2 -->|"active model name"| P6
-    P6 -->|"audit events"| D8
-    P6 -->|"model pages and chat replies"| E1
-    E1 -->|"update check and apply requests"| P7
-    P7 -->|"release and commit queries"| E8
-    E8 -->|"release info, tarballs, site-dist files"| P7
-    P7 -->|"new console files"| D4
-    P7 -->|"version and deployed SHA settings"| D2
-    P7 -->|"deployed site files"| D5
-    P7 -->|"update status pages"| E1
-    E1 -->|"httpd administration requests"| P8
-    P8 -->|"status, configtest, and vhost queries; restart directives"| E7
-    E7 -->|"status, vhosts, modules, logs"| P8
-    P8 -->|"httpd pages"| E1
-    E1 -->|"proxy status and refresh requests"| P9
-    P9 -->|"portproxy configuration changes over SSH"| E9
-    E9 -->|"port forward state"| P9
-    P9 -->|"proxy status pages"| E1
-    P9 -->|"Refresh-WslPortForwards.ps1 download"| E1
-    E1 -->|"parse, vectorize, and search requests"| P10
-    D5 -->|"site HTML files"| P10
-    P10 -->|"chunk rows"| D1
-    D1 -->|"stored chunks"| P10
-    P10 -->|"embedding requests"| E5
-    E5 -->|"embedding vectors"| P10
-    P10 -->|"search result pages"| E1
-    E1 -->|"dashboard service and psql requests"| P11
-    P11 -->|"wsl.exe commands as root in the distro"| E9
-    E9 -->|"command output and service state"| P11
-    P11 -->|"psql commands via wsl.exe"| E3
-    E3 -->|"psql output"| P11
-    P11 -->|"dashboard pages and psql results"| E1
+    P3("3.0 Inspect Apache httpd (read-only)")
+    P4("4.0 Manage Ollama models")
+    P5("5.0 Inspect PostgreSQL and sync PG from SQLite")
+    P6("6.0 Deploy admin app to Windows")
+    P7("7.0 Capture and deploy distro config (config-as-code)")
+    D1[("D1 PostgreSQL databases (34 non-template)")]
+    D2[("D2 SQLite mirrors — rtheory.db (authoritative), bible_v2.db (frozen snapshot)")]
+    D3[("D3 distro-config/ store — 25 captured files + MANIFEST.md (this repo)")]
+    E_SUP["supervisord — 21 programs"]
+    E_OLL["Ollama :11434"]
+    E_HTTPD["Apache httpd :80"]
+    E_IDE["code-server IDE workspace (canonical source)"]
+
+    KIT -->|"dashboard requests (127.0.0.1:8900)"| P1
+    P1 -->|"/api/identity self-check (app id + per-run nonce); dashboard pages"| KIT
+    KIT -->|"service start / stop / restart requests"| P2
+    P2 -->|"wsl.exe supervisorctl -c /etc/supervisor/conf.d/lampy.conf; pg_ctl for PostgreSQL"| E_SUP
+    E_SUP -->|"program state (21 programs) and log tails"| P2
+    P2 -->|"service cards (grouped Core / Bible family / Gateway + Mail / Infrastructure)"| KIT
+    KIT -->|"httpd inspection requests"| P3
+    P3 -->|"route table, mod_status, configtest, log reads (no config editing)"| E_HTTPD
+    E_HTTPD -->|"routes /app, /bible, /api/, /r-theory; status and logs"| P3
+    P3 -->|"httpd panel"| KIT
+    KIT -->|"model list / pull / delete / test requests"| P4
+    P4 -->|"model API calls; pulls via the ollama-pull supervisor program"| E_OLL
+    E_OLL -->|"model data, /api/ps state, embed/generate results"| P4
+    P4 -->|"Ollama panel (delete behind two-step confirm)"| KIT
+    KIT -->|"schema, SQL, and sync requests"| P5
+    P5 -->|"lampy-pg.py queries (superuser, socket, single-statement guard)"| D1
+    D1 -->|"schemas, tables, rows"| P5
+    P5 -->|"freshness comparison (counts per common table)"| D2
+    D2 -->|"SQLite counts"| P5
+    P5 -->|"insert-only, backup-first sync (lampy-pg-sync.py); bible refused"| D1
+    P5 -->|"result grids, freshness badges, sync reports"| KIT
+    E_IDE -->|"canonical lampy-admin-win.ps1 source"| P6
+    P6 -->|"deploy-to-windows.sh: copy to C:/Lampy, hash-verify placed copy"| KIT
+    GH -->|"repo clone / pull (kitcosby/lampy-admin)"| E_IDE
+    P7 -->|"byte-identical capture of live apache / james / wrapper files + sha256 manifest"| D3
+    D3 -->|"apache and james config files"| RAD
+    RAD -->|"config_gate.py: verify → deploy → verify, hash-chained evidence, auto-rollback"| E_SUP
+    D3 -->|"wrapper scripts: manual copy + restart of owning program"| E_SUP
 ```
 
 ## 3. Entity–relationship diagram
 
-Neither tool owns a database of its own. The Windows dashboard (`lampy-admin-win.ps1`) likewise owns no database: it runs `psql` inside the distro via `wsl.exe` against whichever PostgreSQL database the operator selects. The console It reads and writes the forum app's PostgreSQL schema and creates two tables in the forum database: `mail_user_roles` (W-4b) and `rtheory_chunks` (R Theory vectorization). `forum_daily` is a TimescaleDB continuous-aggregate materialized view over `forum_events`. `ai.vectorizer` is the pgAI catalog the worker tab reads.
+Neither the admin app nor this repo's config store owns a database. The admin app owns no data store at all: it reads and writes PostgreSQL inside the distro via `wsl.exe` helpers, against whichever database the operator selects. The ERD below therefore has two parts: (a) the platform data the admin surface operates on — the live supervisor inventory and the PostgreSQL estate — and (b) the forum schema in PostgreSQL that the repo's code (forum app and the non-live console code) reads and writes, retained from the previous revision because the schema itself is unchanged and live.
+
+**Live supervisor inventory — CHECKED 2026-12-18 (SAD §4.1): 21 programs** (17 RUNNING, 2 EXITED as their expected end states, apache2 FATAL — anomaly OI-1 — while port 80 nevertheless serves; PostgreSQL runs outside supervisord, managed by `pg_ctl`):
+
+| Program | State at check | Notes |
+|---|---|---|
+| apache2 | **FATAL** (OI-1) | Port 80 nevertheless listening |
+| artifact-catalog-web | RUNNING | Holds Windows-side port 8899 via wslrelay |
+| bible | RUNNING | Bible site prod (:5057) |
+| bible-app-api | RUNNING | :8799 |
+| bible-app-api-staging | RUNNING | |
+| bible-debug | RUNNING | /rhythm 404 there by design |
+| bible-staging | RUNNING | |
+| cloudflared | RUNNING | Role undocumented in sources read (SAD OI-6) |
+| codeserver | RUNNING | code-server, distro :8080 behind Serve :8443 |
+| embed-word-variants-recovery | EXITED | One-shot recovery job; EXITED is its normal end state |
+| forum | RUNNING | Forum app, gunicorn :8000 |
+| gwen-pipeline | RUNNING | Calc-pipeline worker (platform doc §2) |
+| james | RUNNING | Apache James mail |
+| mcp-gateway | RUNNING | MCP gateway v2.1.0, 35 tools |
+| ollama | RUNNING | :11434 |
+| ollama-pull | EXITED | On-demand model-pull runner; autostart=false, EXITED is normal |
+| pgai-worker-bible | RUNNING | pgAI orchestrator worker (Bible) — split worker |
+| pgai-worker-rtheory | RUNNING | pgAI orchestrator worker (R Theory) — split worker |
+| remotearc-agent | RUNNING | Desktop Commander remote agent |
+| sshd-lampy | RUNNING | In-distro sshd 127.0.0.1:2222, behind Serve :22 |
+| tailscaled | RUNNING | The distro's own Tailscale node agent |
+
+This replaces the previous grounding's 7-service model (`STACK_SERVICES = [postgres, apache2, forum, ollama, james, pgai-worker, codeserver]`, `MANAGED` 9): the single `pgai-worker` no longer exists (split into `pgai-worker-bible` / `pgai-worker-rtheory`), `postgres` is not a supervisor program, and `console` is not in the live inventory.
 
 ```mermaid
 erDiagram
@@ -236,6 +220,13 @@ erDiagram
         string embedding_model
         int embedding_dimensions
     }
+    CONFIG_CAPTURE {
+        string repo_path PK
+        string distro_path
+        string sha256
+        string owning_program
+        string deploy_route
+    }
     USERS ||--o{ THREADS : writes
     USERS ||--o{ POSTS : writes
     CATEGORIES ||--o{ THREADS : contains
@@ -245,7 +236,11 @@ erDiagram
     FORUM_EVENTS ||--o{ FORUM_DAILY : "rolled up by"
 ```
 
+Forum-schema notes (unchanged from the previous revision): the console code creates two tables in the forum database — `mail_user_roles` (W-4b) and `rtheory_chunks` (R Theory vectorization). `forum_daily` is a TimescaleDB continuous-aggregate materialized view over `forum_events`. `ai.vectorizer` is the pgAI catalog the worker tab reads. `CONFIG_CAPTURE` is not a database table: it models one row of `distro-config/MANIFEST.md` per captured file (25 rows; deploy route is `config_gate.py` for apache/james files, manual copy + restart for wrappers). The five secret-bearing files excluded from capture are listed in the manifest and have no `CONFIG_CAPTURE` row.
+
 ## Grounding notes
+
+> **Supersession note (2026-12-18 rebuild):** the notes below are code-level observations, most of them about `console.py` and its modules — a component **absent from the CHECKED live supervisor inventory** (see "Status of the in-distro Flask console" above). They ground what the code does, not what is live. Items marked SUPERSEDED state facts the live platform has moved past; §§1–3 and SAD-LAMPY-001 govern in every conflict.
 
 - OBSERVED (auth.py): console logon verifies credentials against the forum `users` table (`SELECT id, username, password_hash, is_admin FROM users`) with `werkzeug.security.check_password_hash`; the signed Flask session keeps only `id`, `username`, `is_admin`. Docstring: "no separate account store". This VERIFIES the console-auth-sharing claim: admin areas gate on the forum's `is_admin` flag.
 - OBSERVED (signup.py): `validate_signup` requires username 3–20 chars `[A-Za-z0-9_]`, valid email, password ≥ 8 chars, matching confirmation; `create_user` registers into `users` with `is_admin` false.
@@ -254,27 +249,28 @@ erDiagram
 - OBSERVED (mail_roles.py): `ensure_table` creates `mail_user_roles (james_username TEXT PRIMARY KEY, role TEXT CHECK (role IN ('admin','moderator')), created_at TIMESTAMPTZ DEFAULT now(), created_by TEXT)`; `james_username` has no FK to `users` — standalone entity.
 - OBSERVED (rtheory.py): `ensure_tables` creates `rtheory_chunks (id SERIAL PRIMARY KEY, source TEXT, title TEXT, heading_path TEXT, text TEXT, char_count INTEGER, embedding vector(768), created_at TIMESTAMP)` when pgvector exists, `embedding TEXT` fallback otherwise; `parse_site`/`chunk_blocks` parse deployed site HTML, `embed_text` uses Ollama `nomic-embed-text`, `semantic_search` queries chunks.
 - OBSERVED (worker_admin.py): worker tab reads the pgAI catalog `SELECT id, source_table, target_table, embedding_model, embedding_dimensions FROM ai.vectorizer` across databases; `ai` schema absent is the VEC-07 empty state.
-- OBSERVED (stack.py): `STACK_SERVICES = [postgres, apache2, forum, ollama, james, pgai-worker, codeserver]` (7); `MANAGED = STACK_SERVICES + [bible, console]` (9); probes are real (TCP 5432 + SQL ping; HTTP 80 `/` and `/app/`; Ollama `/api/tags` JSON; James requires a `220` SMTP banner on 2587; pgai-worker from `supervisorctl status`); a card is green only when the supervisor program is RUNNING **and** its functional probe succeeds; `supervisor_control` whitelists actions to `start/stop/restart` on `MANAGED`; logs tailed from `/var/log/supervisor/<name>.log`; the console is excluded from stop-all/restart-all.
+- OBSERVED (stack.py) — SUPERSEDED as a live inventory: `STACK_SERVICES = [postgres, apache2, forum, ollama, james, pgai-worker, codeserver]` (7); `MANAGED = STACK_SERVICES + [bible, console]` (9); probes are real (TCP 5432 + SQL ping; HTTP 80 `/` and `/app/`; Ollama `/api/tags` JSON; James requires a `220` SMTP banner on 2587; pgai-worker from `supervisorctl status`); a card is green only when the supervisor program is RUNNING **and** its functional probe succeeds; `supervisor_control` whitelists actions to `start/stop/restart` on `MANAGED`; logs tailed from `/var/log/supervisor/<name>.log`; the console is excluded from stop-all/restart-all. The live inventory is the 21-program CHECKED list in §3: the single `pgai-worker` is split, `postgres` is not a supervisor program, and `console` is absent.
 - OBSERVED (dbbrowser.py): W-1 database browser uses `DBADMIN_*` environment credentials (a second PostgreSQL role, default user `postgres`), read-only by default, per-session per-database write confirm, every statement `SET LOCAL statement_timeout = '30s'`, CSV export always read-only.
 - OBSERVED (console.py): 60+ `@app.get`/`@app.post` routes covering `/stack` (control, control-all, logs), `/db/<dbname>` (schemas, table, sql, enable/disable-write, export), `/forum`, `/write`, `/docs`, `/metrics`, `/mail` (connect/disconnect/view/compose/send), `/admin` (users, lock toggle, forum-toggle, backup via `pg_dump` stream named `lampy-forum-backup-<stamp>.sql`), `/api/update` (check/apply), `/api/theory` (update-check/update-apply), `/gwen` + `/api/gwen` (chat, confirm, models list/pull/delete/test-chat/switch), `/mailadmin` (users, queues, mailboxes, roles), `/worker`, `/httpd` (status, vhosts, modules, configtest, restart, logs), `/windowstools` (proxy-status, refresh-proxy, refresh-script serving `Refresh-WslPortForwards.ps1`), `/rtheory` (deploy, parse, vectorize, search), `/login`, `/logout`, `/signup`, `/api/health`.
 - OBSERVED (console.py mail vault): `_MAIL_VAULT[token] = {"user", "password"}` — credentials live only in the console process's in-memory dict keyed by `secrets.token_hex(16)`; the session cookie holds only the token; disconnect drops the entry. Never in the Flask session or on disk.
 - OBSERVED (settings.py): settings live in root-owned `/opt/lampy-console/settings.json` (mode 600): `version` (default "1.1.0") and `forum_registered_only` (gates `/forum` behind logon).
-- OBSERVED (updater.py): self-updater queries `api.github.com/repos/cosbykit-afk/lampy-admin/releases/latest`, downloads the tag tarball, rotates 3 backups of `/opt/lampy-console`, preserves `settings.json`, writes the new version to settings.
-- OBSERVED (theory_updater.py): checks `cosbykit-afk/r-theory-rewrite` `site-dist` branch commit plus ledger files (`status_registry.json`, `ledger/index.html`) on `main`; `needs_rebuild` when the ledger changed but `site-dist` has not; deploy downloads the `site-dist` tarball into `/var/www/r-theory` (2 backups, `chown www-data`) and records `theory_site_sha`/`theory_ledger_sha` in settings.
+- OBSERVED (updater.py) — SUPERSEDED source: the code queries `api.github.com/repos/cosbykit-afk/lampy-admin/releases/latest`, downloads the tag tarball, rotates 3 backups of `/opt/lampy-console`, preserves `settings.json`, writes the new version to settings. The `cosbykit-afk` account is locked out — FINAL (2026-11-06); the live repo is `kitcosby/lampy-admin`. The diagram's update flows (§1) point at kitcosby; this code constant is a defect, not the architecture.
+- OBSERVED (theory_updater.py) — SUPERSEDED source: the code checks `cosbykit-afk/r-theory-rewrite` `site-dist` branch commit plus ledger files (`status_registry.json`, `ledger/index.html`) on `main`; `needs_rebuild` when the ledger changed but `site-dist` has not; deploy downloads the `site-dist` tarball into `/var/www/r-theory` (2 backups, `chown www-data`) and records `theory_site_sha`/`theory_ledger_sha` in settings. Same lockout correction: the live repo is `kitcosby/r-theory-rewrite`.
 - OBSERVED (james_admin.py): talks to the James WebAdmin API on `localhost:8001` (`JAMES_WEBADMIN_URL`); health, users CRUD, queues, mailboxes. IMAP/SMTP paths in `mail.py` use the mailbox user's own credentials.
 - OBSERVED (httpd_admin.py): `service_status`, `config_test`, `list_vhosts`, `list_modules`, `log_tail`, restart.
 - OBSERVED (ollama_admin.py): model list/pull (background `_pull_worker`)/delete/test-chat/disk usage; `gwen_chat.py` `get_model`/`set_model` persist the active model in `/opt/lampy-console/.gwen_model` (override file wins over `GWEN_MODEL`).
 - OBSERVED (gwen_chat.py): Gwen chat tools are read-only (`get_status`) except control actions, which are NEVER executed inline — `execute_tool` returns a pending-action token (TTL 120 s, in-process dict), `/api/gwen/confirm` executes after Kit confirms; every event is appended to `/var/log/supervisor/gwen_audit.log`.
 - OBSERVED (ssh_admin.py): embedded asyncssh server on 8022; key auth only against the existing Windows `authorized_keys`; no password, no interactive shell, single-command invocations; the console can never stop or restart itself.
-- OBSERVED (windowstools.py): reaches the Windows host as `kitco@100.124.30.78` over SSH via the tailnet proxy; refreshes `netsh interface portproxy` entries (ports 5432, 80, 8000, 1143, 2587) toward the distro's WSL IP.
-- OBSERVED (deploy/lampy-console.supervisor.conf): `[program:console]` runs `/usr/bin/python3 /opt/lampy-console/console.py` as root with `FORUM_DB_*`, `FORUM_SECRET_KEY`, `CONSOLE_ALLOW_HTTP`, `CONSOLE_PORT=8090`, `DBADMIN_*` from the root-only conf file; refuses to start without `FORUM_SECRET_KEY` outside dev (security.py).
-- INFERRED: the DFD groups the 60+ routes into 10 processes by feature area; the grouping is my synthesis, not a repo-declared architecture layer.
+- OBSERVED (windowstools.py) — SUPERSEDED route: the code reaches the Windows host as `kitco@100.124.30.78` over SSH via the tailnet proxy and refreshes `netsh interface portproxy` entries (ports 5432, 80, 8000, 1143, 2587) toward the distro's WSL IP. The address was superseded in the 2026-10-06 tailnet refresh (laptop at 100.84.178.5; the distro is its own node at 100.123.143.78), and the live access model is `wsl.exe` shell-out plus working WSL localhost forwarding (SAD §7.1), with Muse's route being the keeper SSH route (SAD §4.12) — not portproxy refresh. Not drawn in §1.
+- OBSERVED (deploy/lampy-console.supervisor.conf): `[program:console]` runs `/usr/bin/python3 /opt/lampy-console/console.py` as root with `FORUM_DB_*`, `FORUM_SECRET_KEY`, `CONSOLE_ALLOW_HTTP`, `CONSOLE_PORT=8090`, `DBADMIN_*` from the root-only conf file; refuses to start without `FORUM_SECRET_KEY` outside dev (security.py). (A program definition in the repo is not evidence of a live program: the CHECKED 2026-12-18 inventory has no `console`.)
+- INFERRED: the previous DFD grouped the console's 60+ routes into 10 processes by feature area; that grouping described the non-live console and has been replaced by the admin-app v2 DFD in §2. The forum-schema ERD in §3 is retained because the schema is live in PostgreSQL.
 - INFERRED: `ai.vectorizer` column types are not declared in the repo (only the SELECT list is observed); the ERD lists the observed columns without asserting SQL types.
 - OBSERVED (GitHub main, commits since 2026-09-28): self-updater module, settings module, R Theory website updater (ledger detection + deploy), theory updater routes, website update-checker UI, forum login toggle, W-4b mail roles (module + tests), W-8 signup (routes + 9 tests), W-9 HTTPD tab (routes + 8 tests), W-8/W-9 docs, this SAD architecture doc.
-- OBSERVED (`lampy-admin-win.ps1`, commit 7a3ccf02, 2026-10-13): single-file Windows dashboard — `System.Net.HttpListener` bound to `http://127.0.0.1:8899/` only (reachable from the Windows machine alone, opens automatically); requests are dispatched to a PowerShell runspace pool (`[runspacefactory]::CreateRunspacePool(1, $maxConcurrent)` with `$maxConcurrent = 12` — the "12-concurrent HTTP serving" of the commit message), replacing the earlier single-user-at-a-time handling.
-- OBSERVED (`lampy-admin-win.ps1`): service model differs from the console's — six services (`apache2`, `ollama`, `forum`, `bible`, `codeserver` via `supervisorctl -c /etc/supervisor/conf.d/lampy.conf`, and `postgres` via `pg_ctl` as the postgres user, explicitly "not under supervisord"); all commands run as root inside the distro via `wsl -d lampy -u root -- bash -c`; the script fails fast when the distro is not visible to the current Windows user (WSL distros are per-user, HKCU).
-- OBSERVED (`lampy-admin-win.ps1`): a PostgreSQL admin panel posts to `/api/pg/psql`; the command is base64-piped through `wsl.exe` to `/usr/local/pgsql/bin/psql` as the postgres user against the operator-selected database — no credentials or database of its own.
+- OBSERVED (`lampy-admin-win.ps1`) — v1 text SUPERSEDED by v2 (2026-12-18): the file originally observed at commit 7a3ccf02 (2026-10-13) was a single-file Windows dashboard — `System.Net.HttpListener` bound to `http://127.0.0.1:8899/` only, requests dispatched to a PowerShell runspace pool (12-concurrent HTTP serving). **v2 (built/deployed 2026-12-18) binds `127.0.0.1:8900` only, with no auth by Kit's ruling; 8899 is held by artifact-catalog-web via wslrelay.** Current source header: `[-Port 8900] [-Distro lampy]`, `LAMPY_ADMIN_PORT` override, default 8900.
+- OBSERVED (`lampy-admin-win.ps1`): service model differs from the console's — six services (`apache2`, `ollama`, `forum`, `bible`, `codeserver` via `supervisorctl -c /etc/supervisor/conf.d/lampy.conf`, and `postgres` via `pg_ctl` as the postgres user, explicitly "not under supervisord"); all commands run as root inside the distro via `wsl -d lampy -u root -- bash -c`; the script fails fast when the distro is not visible to the current Windows user (WSL distros are per-user, HKCU). (v2's Services panel covers all supervisor programs in the §3 inventory, grouped Core / Bible family / Gateway + Mail / Infrastructure, plus PostgreSQL — SAD §4.9.)
+- OBSERVED (`lampy-admin-win.ps1`): a PostgreSQL admin panel posts to `/api/pg/psql`; the command is base64-piped through `wsl.exe` to the distro's psql as the postgres user against the operator-selected database — no credentials or database of its own. (v2's helper is `/usr/local/bin/lampy-pg.py` over the Unix socket — SAD §4.9.)
+- OBSERVED (distro-config/MANIFEST.md, PR #5, 2026-12-18): 25 files captured byte-identical with sha256 per file — apache/ (2, deploy via `config_gate.py --target apache`), james/ (9, `config_gate.py --target james`), wrappers/ (14, manual copy + restart of the owning program). Excluded whole for embedded secrets: `/etc/supervisor/conf.d/lampy.conf` (live sha256 recorded in the manifest so drift is still detectable) and four James XMLs with active `<secret>` elements. `config_gate.py` lives in the rad-pipeline repo's `tools/` (PR #4 merged, 2026-12-18).
 
 ## Relationship to the other repo
 
-lampy-admin runs inside the distro that lampy-installer creates. The installer delivers the WSL distro, the forum app, and the Windows boot task; the console then operates all of it. The lampy-admin repo's `Refresh-WslPortForwards.ps1` is a Windows-side script that complements the installer's port setup, and its windowstools tab refreshes those same forwards. Updates are independent: the console self-updates from lampy-admin GitHub releases, and the theory updater pulls the r-theory-rewrite site-dist branch — neither path runs through the installer.
+lampy-admin runs against the distro that lampy-installer creates. The installer delivers the WSL distro, the forum app, and the Windows boot task; the admin app v2 and the platform services then operate all of it. The lampy-admin repo's `Refresh-WslPortForwards.ps1` is a legacy Windows-side script from the portproxy era; the live access model is `wsl.exe` shell-out plus WSL localhost forwarding, and the distro-config flow above. Updates are independent: this repo is developed in the distro IDE workspace under the **kitcosby** GitHub account and deployed to Windows via `deploy-to-windows.sh`, and the R Theory site ships from `kitcosby/r-theory-rewrite` — neither path runs through the installer, and neither runs through the locked-out `cosbykit-afk` account.
