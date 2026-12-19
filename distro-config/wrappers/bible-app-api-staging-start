@@ -1,0 +1,8 @@
+#!/bin/bash
+set -a
+. /root/bible_app_pwa_stage_20261109.env
+. /root/bible-hebrew-variant-api.env
+set +a
+export PORT=8798
+cd /opt/stage/bible-app-api/artifacts/api-server
+exec /opt/node/bin/node --enable-source-maps dist/index.mjs
