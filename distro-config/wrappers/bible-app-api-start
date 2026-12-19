@@ -1,0 +1,9 @@
+#!/bin/bash
+set -a
+. /root/bible-app-api.env
+if [ -f /root/bible-hebrew-variant-api.env ]; then
+  . /root/bible-hebrew-variant-api.env
+fi
+set +a
+cd /opt/bible-app-api/artifacts/api-server
+exec /opt/node/bin/node --enable-source-maps dist/index.mjs

@@ -1,0 +1,5 @@
+#!/bin/bash
+set -a
+. /root/bible_app_pwa_prod_20261111.env
+set +a
+exec /usr/bin/python3 /opt/bible/website/app_v2.py
