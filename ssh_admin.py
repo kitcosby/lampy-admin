@@ -359,9 +359,19 @@ _COMMANDS = {
 }
 
 
-# One admin command at a time (see _handle_process). Module-level;
+# Max concurrent admin commands (see _handle_process). Module-level;
 # binds to the SSH server's asyncio loop on first use (one thread).
-_command_lock = asyncio.Lock()
+# Raised 1 -> 2 per Kit 2026-09-29 ("up that limit"), then 2 -> 12 per Kit
+# 2026-09-30 ("a dozen SSH and HTTP connections at a time"). Plain counter,
+# not a
+# Semaphore: the check-and-increment below has no await between them, so on
+# this single-threaded loop it is atomic. (A Semaphore was tried first and
+# reverted 2026-09-29: asyncio.wait_for(sem.acquire(), timeout=0) can never
+# succeed — wait_for wraps the coroutine in a Task, which always needs a
+# loop tick, so timeout=0 fires first and EVERY command got the busy
+# signal. The retest caught it.)
+MAX_ADMIN_COMMANDS = 12
+_command_inflight = 0
 
 
 async def _handle_process(process):
@@ -397,20 +407,26 @@ async def _handle_process(process):
             rc = 1
         process.exit(rc if isinstance(rc, int) else 0)
 
-    # Busy signal: one admin command at a time. If another SSH exec is
-    # already running, reject gracefully (exit 3) instead of running
-    # concurrently and risking supervisor/DB conflicts. `help` is exempt
-    # so it stays available.
+    # Busy signal: at most MAX_ADMIN_COMMANDS concurrent admin commands.
+    # If the server is at capacity, reject gracefully (exit 3) instead of
+    # stacking up concurrent commands and risking supervisor/DB conflicts.
+    # `help` is exempt so it stays available. No await between the check
+    # and the increment, so this is atomic on the single-threaded loop.
+    global _command_inflight
     if argv[0] == "help":
         await _run()
-    elif _command_lock.locked():
+        return
+    if _command_inflight >= MAX_ADMIN_COMMANDS:
         process.stderr.write(
-            "busy: another admin command is already running; "
-            "try again in a moment\n")
+            "busy: %d admin commands already running; "
+            "try again in a moment\n" % MAX_ADMIN_COMMANDS)
         process.exit(3)
-    else:
-        async with _command_lock:
-            await _run()
+        return
+    _command_inflight += 1
+    try:
+        await _run()
+    finally:
+        _command_inflight -= 1
 
 
 def start_ssh_server():

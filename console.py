@@ -49,7 +49,7 @@ import subprocess
 import threading
 from datetime import datetime, timezone
 
-from flask import (Flask, Response, abort, jsonify, make_response, redirect,
+from flask import (Flask, Response, abort, g, jsonify, make_response, redirect,
                    render_template, request, session, url_for)
 
 import auth
@@ -69,6 +69,36 @@ security.configure_session_cookies(app)
 login_limiter = security.LoginRateLimiter()
 CONSOLE_PORT = int(os.environ.get("CONSOLE_PORT", "8090"))
 CONSOLE_BIND = os.environ.get("CONSOLE_BIND", "127.0.0.1")
+
+# Max concurrent HTTP requests served at once. The server below runs
+# threaded (it was single-threaded); without a bound, slow requests could
+# stack unbounded threads. Beyond 12, requests are refused with 503 +
+# Retry-After — the same graceful-busy philosophy as ssh_admin's
+# MAX_ADMIN_COMMANDS. Set per Kit 2026-09-30 ("a dozen SSH and HTTP
+# connections at a time").
+MAX_HTTP_REQUESTS = 12
+_http_slots = threading.Semaphore(MAX_HTTP_REQUESTS)
+
+
+@app.before_request
+def _acquire_http_slot():
+    """Refuse with 503 when 12 requests are already being served."""
+    if _http_slots.acquire(blocking=False):
+        g.http_slot = True
+    else:
+        return (jsonify({"ok": False,
+                         "error": "busy: server at capacity "
+                                  "(%d concurrent requests); retry shortly"
+                                  % MAX_HTTP_REQUESTS}),
+                503, {"Retry-After": "5"})
+
+
+@app.teardown_request
+def _release_http_slot(exc):
+    """Return the slot; runs even when the view raises or 503s above."""
+    if getattr(g, "http_slot", False):
+        g.http_slot = False
+        _http_slots.release()
 
 
 @app.context_processor
@@ -1008,6 +1038,45 @@ def gwen_test_chat():
 
 
 # --------------------------------------------------------------------------
+# Ollama Chat — direct chat client for any installed model
+# --------------------------------------------------------------------------
+
+@app.get("/ollama-chat")
+@auth.admin_required
+def ollama_chat_index():
+    return render_template("ollama_chat.html", tab="ollama-chat",
+                           csrf_token=security.new_csrf_token())
+
+
+@app.get("/api/ollama/models")
+@auth.admin_required
+def ollama_chat_models():
+    """List installed Ollama models for the chat client."""
+    import ollama_admin
+    ok, models = ollama_admin.list_models()
+    if not ok:
+        return jsonify({"error": models}), 502
+    return jsonify({"ok": True, "models": models})
+
+
+@app.post("/api/ollama/chat")
+@auth.admin_required
+def ollama_chat_send():
+    """Chat with a specific Ollama model."""
+    if not security.validate_csrf_json():
+        return jsonify({"error": "CSRF token missing or invalid"}), 403
+    import ollama_admin
+    data = request.get_json(silent=True) or {}
+    model = (data.get("model") or "").strip()
+    prompt = (data.get("prompt") or "").strip()
+    if not model or not prompt:
+        return jsonify({"error": "model and prompt are required"}), 400
+    ok, text = ollama_admin.test_chat(model, prompt)
+    return jsonify({"response": text} if ok else {"error": text}), \
+        200 if ok else 502
+
+
+# --------------------------------------------------------------------------
 # Mail Admin (W-4) — James WebAdmin REST API, admin-only
 # --------------------------------------------------------------------------
 
@@ -1502,4 +1571,4 @@ if __name__ == "__main__":
     _ssh_thread = threading.Thread(target=_start_ssh_server, daemon=True,
                                    name="ssh-admin")
     _ssh_thread.start()
-    app.run(host=CONSOLE_BIND, port=CONSOLE_PORT)
+    app.run(host=CONSOLE_BIND, port=CONSOLE_PORT, threaded=True)

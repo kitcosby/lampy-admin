@@ -21,6 +21,7 @@ multi-worker deployment should replace it with a shared store.
 
 import os
 import secrets
+import threading
 import time
 from functools import wraps
 
@@ -133,6 +134,9 @@ class LoginRateLimiter:
         self.window_s = window_s
         self.lockout_s = lockout_s
         self._hits = {}
+        # The console HTTP server runs threaded (see console.py
+        # MAX_HTTP_REQUESTS); guard the check-and-act sequences below.
+        self._lock = threading.Lock()
 
     @staticmethod
     def _now():
@@ -140,28 +144,31 @@ class LoginRateLimiter:
 
     def check(self, ip):
         """None if the attempt may proceed, else seconds until retry."""
-        st = self._hits.get(ip)
-        if not st:
+        with self._lock:
+            st = self._hits.get(ip)
+            if not st:
+                return None
+            now = self._now()
+            if st.get("locked_until", 0) > now:
+                return int(st["locked_until"] - now) + 1
+            if now - st["first"] > self.window_s:
+                del self._hits[ip]  # window expired: fresh start
             return None
-        now = self._now()
-        if st.get("locked_until", 0) > now:
-            return int(st["locked_until"] - now) + 1
-        if now - st["first"] > self.window_s:
-            del self._hits[ip]  # window expired: fresh start
-        return None
 
     def record_failure(self, ip):
-        now = self._now()
-        st = self._hits.get(ip)
-        if not st or now - st["first"] > self.window_s:
-            st = {"count": 0, "first": now, "locked_until": 0}
-        st["count"] += 1
-        if st["count"] >= self.max_attempts:
-            st["locked_until"] = now + self.lockout_s
-        self._hits[ip] = st
+        with self._lock:
+            now = self._now()
+            st = self._hits.get(ip)
+            if not st or now - st["first"] > self.window_s:
+                st = {"count": 0, "first": now, "locked_until": 0}
+            st["count"] += 1
+            if st["count"] >= self.max_attempts:
+                st["locked_until"] = now + self.lockout_s
+            self._hits[ip] = st
 
     def record_success(self, ip):
-        self._hits.pop(ip, None)
+        with self._lock:
+            self._hits.pop(ip, None)
 
     def reset(self):
         """Tests only."""
