@@ -13,7 +13,7 @@ The exclusions are listed at the bottom; they are part of the record.
 
 ## How changes are deployed
 
-- `apache/` and `james/` files: through `config_gate.py`
+- `supervisor/`, `apache/` and `james/` files: through `config_gate.py`
   (rad-pipeline `tools/`) — verify → deploy → verify, hash-chained
   evidence, auto-rollback. Never hand-copied.
 - `wrappers/`: manual copy to the distro path + restart of the owning
@@ -21,6 +21,19 @@ The exclusions are listed at the bottom; they are part of the record.
   scripts, not service config).
 
 ## Captured files
+
+### supervisor/ — owner: supervisord (all programs)
+
+Captured **2026-12-19**, after the forum credentials moved out of the
+config (see the resolution note under Exclusions). The forum program
+now starts through `wrappers/forum-gunicorn-start.sh`, which loads
+`FORUM_DB_PASS` / `FORUM_SECRET_KEY` from `/root/forum-secrets.env`
+(mode 600, root:root, distro-only — never in this repo) for whichever
+is not already set; the values themselves are unchanged.
+
+| repo file | distro path | sha256 | deploy |
+|---|---|---|---|
+| supervisor/lampy.conf | /etc/supervisor/conf.d/lampy.conf | 95c4513021fb9b3eb8632edc448ee96208d78ad86696a2e6db603ba73b707046 | config_gate --target supervisor |
 
 ### apache/ — owner: supervisor program `apache2`
 
@@ -57,7 +70,8 @@ dry-runs only until then).
 | wrappers/bible-prod-start | c3c3b68bb2c6508761c02b37910ce97084f1e6e6f63c753cfa9ccd7d3a851dca | bible (prod) |
 | wrappers/bible-staging-start | e49047caaf4a530b79db352b6167650d7dd47408e2f007f93215871da054c9b4 | bible-staging |
 | wrappers/codeserver-start.sh | 37a2aecac914813cfa373b08fe66e25c542c9384fe52e708e4c7df7c7683c35f | codeserver |
-| wrappers/forum-start.sh | 951633d91d6dc5deecda46a5815700a705b6ac914dedeed517de6eadfa94d3fc | forum (reads its password from env / a 600 secrets file at run time; the script itself holds no literal secret) |
+| wrappers/forum-start.sh | 951633d91d6dc5deecda46a5815700a705b6ac914dedeed517de6eadfa94d3fc | forum (first-boot provisioning script; reads its password from env / a 600 secrets file at run time; the script itself holds no literal secret. Not the live entrypoint — see forum-gunicorn-start.sh) |
+| wrappers/forum-gunicorn-start.sh | 0f288b0131ac4e8ea7cbe277bd1256972a90a29634439bad19cc7d3638ee9008 | forum (the live supervisor entrypoint since 2026-12-19; sources /root/forum-secrets.env, then execs the gunicorn invocation the conf previously carried inline) |
 | wrappers/lampy-boot.sh | 9213584ae05e08a0ee0e8577ffdb21d9bb21d28f56aacfc853887e2ccddd3b7d | stack boot (Windows LampyStackBoot task) |
 | wrappers/lampy-ensure-stack.sh | 46e20ac298f4edc92e8fc768a887d792e6a10504ba828c69051eef7bf3ef5a3c | stack watchdog |
 | wrappers/lampy-ollama-pull-fg.sh | b25fb55fb8225a800b0e1923b9f904e3975c06434222d745ae4a36c30181b272 | ollama-pull |
@@ -75,7 +89,7 @@ with their values never entering git):
 
 | distro path | reason |
 |---|---|
-| /etc/supervisor/conf.d/lampy.conf | the [program:forum] environment= line carries literal FORUM_DB_PASS and FORUM_SECRET_KEY values. The supervisor surface is therefore NOT under config-as-code until those move to a secrets file the config can reference. Its live sha256 at capture: 6f9dfafad871995dab9a846f0731cfebef284faf71063ee6587bac781722741e (recorded so drift is still detectable). |
+| /etc/supervisor/conf.d/lampy.conf | **RESOLVED 2026-12-19 — no longer excluded; the cleaned config is captured at `supervisor/lampy.conf`.** Originally excluded because the [program:forum] environment= line carried literal FORUM_DB_PASS and FORUM_SECRET_KEY values (pre-move live sha256: 6f9dfafad871995dab9a846f0731cfebef284faf71063ee6587bac781722741e). The two values were moved — unchanged, not rotated — into `/root/forum-secrets.env` (mode 600, root:root, distro-only), the forum program now starts via `wrappers/forum-gunicorn-start.sh` which sources that file, and the environment= line was removed. The cleaned config was credential-scanned clean before capture (no sensitive assignments remain anywhere in the file). |
 | /opt/james/james-server-jpa-guice/conf/smtpserver.xml | active <secret> elements (TLS keystore secret) |
 | /opt/james/james-server-jpa-guice/conf/imapserver.xml | active <secret> elements (TLS keystore secret) |
 | /opt/james/james-server-jpa-guice/conf/pop3server.xml | active <secret> element (TLS keystore secret) |
