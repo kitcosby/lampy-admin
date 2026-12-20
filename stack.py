@@ -7,14 +7,21 @@ through supervisorctl with the distro's real conf
 
 - probes: real TCP/HTTP/banner checks — a failed probe reports red with
   the error, never green. James must answer a 220 SMTP greeting.
-- pgai-worker: REAL liveness from `supervisorctl status` (RUNNING=green).
+- pgai-worker-bible / pgai-worker-rtheory: REAL liveness from
+  `supervisorctl status` (RUNNING=green).
 - control: restart/stop/start per program, gated to admin routes in
   console.py. Logs are tailed straight from /var/log/supervisor/.
 
-STACK_SERVICES are the seven stack programs. `bible` and `console` are
-also managed by the same supervisord but are not stack services; the
-console is deliberately excluded from stop-all/restart-all so the UI
-never kills itself mid-request.
+STACK_SERVICES are the 21 programs in the live supervisor inventory
+(verified live via `supervisorctl status` on Lampy, 2026-12-19),
+superseding the old seven-service model (which included the single
+`pgai-worker` program — split into pgai-worker-bible /
+pgai-worker-rtheory — and a `console` program that is not in the live
+inventory). PostgreSQL is NOT a supervisor program (it is managed by
+pg_ctl as the postgres user); it stays in MANAGED only, because its
+probe and log/control whitelisting predate the supervisor model.
+There is no `console` supervisor program in the live inventory, so
+no self-exclusion is needed in the service list.
 """
 
 import http.client
@@ -30,9 +37,30 @@ SUPERVISOR_CONF = os.environ.get("CONSOLE_SUPERVISOR_CONF",
                                  "/etc/supervisor/conf.d/lampy.conf")
 LOG_DIR = os.environ.get("CONSOLE_LOG_DIR", "/var/log/supervisor")
 
-STACK_SERVICES = ["postgres", "apache2", "forum", "ollama", "james",
-                  "pgai-worker", "codeserver"]
-MANAGED = STACK_SERVICES + ["bible", "console"]
+STACK_SERVICES = [
+    "apache2",
+    "artifact-catalog-web",
+    "bible",
+    "bible-app-api",
+    "bible-app-api-staging",
+    "bible-debug",
+    "bible-staging",
+    "cloudflared",
+    "codeserver",
+    "embed-word-variants-recovery",
+    "forum",
+    "gwen-pipeline",
+    "james",
+    "mcp-gateway",
+    "ollama",
+    "ollama-pull",
+    "pgai-worker-bible",
+    "pgai-worker-rtheory",
+    "remotearc-agent",
+    "sshd-lampy",
+    "tailscaled",
+]
+MANAGED = STACK_SERVICES + ["postgres"]
 
 
 # --------------------------------------------------------------------------
@@ -213,17 +241,25 @@ def probe_james():
     return _card("james", "James (mail)", ok, detail, 2587)
 
 
-def probe_pgai_worker():
+def _probe_pgai_worker(name):
     states = supervisor_status()
-    info = states.get("pgai-worker")
+    info = states.get(name)
     if info is None:
-        return _card("pgai-worker", "pgAI vectorizer worker", False,
+        return _card(name, "pgAI vectorizer worker", False,
                      "supervisor state unknown: %s"
                      % states.get("_error", "no data"), None)
     ok = info["state"] == "RUNNING"
     detail = "supervisor: %s %s" % (info["state"], info["detail"])
-    return _card("pgai-worker", "pgAI vectorizer worker", ok,
+    return _card(name, "pgAI vectorizer worker", ok,
                  detail.strip(), None)
+
+
+def probe_pgai_worker_bible():
+    return _probe_pgai_worker("pgai-worker-bible")
+
+
+def probe_pgai_worker_rtheory():
+    return _probe_pgai_worker("pgai-worker-rtheory")
 
 
 def probe_codeserver():
@@ -233,7 +269,8 @@ def probe_codeserver():
 
 
 PROBES = [probe_postgres, probe_apache, probe_forum, probe_ollama,
-          probe_james, probe_pgai_worker, probe_codeserver]
+          probe_james, probe_pgai_worker_bible, probe_pgai_worker_rtheory,
+          probe_codeserver]
 
 
 def probe_all():

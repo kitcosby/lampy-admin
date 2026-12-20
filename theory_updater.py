@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import urllib.request
 
-REPO = "cosbykit-afk/r-theory-rewrite"
+REPO = "kitcosby/r-theory-rewrite"
 SITE_BRANCH = "site-dist"
 WEB_ROOT = "/var/www/r-theory"
 # Ledger files whose changes mean the site needs a rebuild
