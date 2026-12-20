@@ -6,7 +6,7 @@ import tarfile
 import tempfile
 import urllib.request
 
-REPO = "cosbykit-afk/lampy-admin"
+REPO = "kitcosby/lampy-admin"
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 INSTALL_DIR = "/opt/lampy-console"
 
