@@ -1,0 +1,14 @@
+[Unit]
+Description=Process watcher — event-only checker for registered watches (~/workspace/watcher/watches.yaml)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+Environment=HOME=/home/hatch
+ExecStart=/usr/bin/python3 /home/hatch/workspace/watcher/watchd.py --tick 30
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
