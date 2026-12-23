@@ -1,0 +1,17 @@
+[Unit]
+Description=Lampy SSH connection keeper — one persistent ControlMaster to the lampy distro node (root@100.123.143.78) shared by all consumers
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+# The wrappers this system is built on resolve paths from HOME=/home/hatch
+# (the exec shell runs as root with that HOME); pin it so the service sees
+# the same layout.
+Environment=HOME=/home/hatch
+ExecStart=/home/hatch/workspace/ssh-keeper/lampy-keeper.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
