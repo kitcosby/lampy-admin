@@ -1,0 +1,8 @@
+- id: lampy-gwen-pipeline
+  kind: supervisor
+  mode: heartbeat
+  deliver_to: 2939d67f-d89a-4d0a-91d0-790b50d76a83
+  name: gwen-pipeline
+  interval: 30m
+  check_every: '120'
+  ttl: 24h
