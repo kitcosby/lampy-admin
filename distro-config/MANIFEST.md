@@ -31,9 +31,14 @@ now starts through `wrappers/forum-gunicorn-start.sh`, which loads
 (mode 600, root:root, distro-only — never in this repo) for whichever
 is not already set; the values themselves are unchanged.
 
+Re-captured **2026-12-23**: the `[program:tempwatch-agent]` block was
+added (deployed live through the config gate, evidence seq 15). The
+program's script is carried in `thermal-watcher/` in this repo, not
+under `wrappers/` — that folder is its one home.
+
 | repo file | distro path | sha256 | deploy |
 |---|---|---|---|
-| supervisor/lampy.conf | /etc/supervisor/conf.d/lampy.conf | 95c4513021fb9b3eb8632edc448ee96208d78ad86696a2e6db603ba73b707046 | config_gate --target supervisor |
+| supervisor/lampy.conf | /etc/supervisor/conf.d/lampy.conf | 6cc5261f87a8a1e364b0b6751b59993ee6063a82383aba4fad68d419e2c166d8 | config_gate --target supervisor |
 
 ### apache/ — owner: supervisor program `apache2`
 
