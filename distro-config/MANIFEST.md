@@ -38,7 +38,7 @@ under `wrappers/` — that folder is its one home.
 
 | repo file | distro path | sha256 | deploy |
 |---|---|---|---|
-| supervisor/lampy.conf | /etc/supervisor/conf.d/lampy.conf | 6cc5261f87a8a1e364b0b6751b59993ee6063a82383aba4fad68d419e2c166d8 | config_gate --target supervisor |
+| supervisor/lampy.conf | /etc/supervisor/conf.d/lampy.conf | b7eca5bb58e48e0f6df6b507aeaaf841247f9c0fd75dcd0bf4964c6a96741076 | config_gate --target supervisor |
 
 ### apache/ — owner: supervisor program `apache2`
 
