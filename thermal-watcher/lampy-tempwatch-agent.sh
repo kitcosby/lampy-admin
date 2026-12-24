@@ -3,9 +3,11 @@
 # Reads the level published by the Windows-side watcher
 # (C:\Lampy\tempwatch\state.json, written by tempwatch.ps1 running as SYSTEM)
 # and sheds our own heavy load while the laptop is hot:
-#   level 1 (>=85C sustained): stop pgai-worker-bible + pgai-worker-rtheory
-#   level 2 (>=90C sustained): also stop ollama
-#   level 0 (cooled <=74C sustained): restart everything it stopped.
+#   level 1: stop pgai-worker-bible + pgai-worker-rtheory
+#   level 2: also stop ollama
+#   level 0: restart everything it stopped.
+# Trip points live ONLY in the Windows watcher (tempwatch.ps1):
+# L1 >=82C, L2 >=86C, release <=74C. This agent just obeys the level.
 # Only ever stops programs it started stopping itself (tracked in $applied).
 STATE=/mnt/c/Lampy/tempwatch/state.json
 CTL="supervisorctl -c /etc/supervisor/conf.d/lampy.conf"
