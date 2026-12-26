@@ -6,6 +6,8 @@ Living document — update these diagrams when adding features.
 > **Rebuilt 2026-12-18 (Wave 1 diagram rebuild)** from the verified Lampy platform SAD (SAD-LAMPY-001, CHECKED live 2026-12-18) and the 2026-12-18 diagram audit. Build order per Kit's rule: ERD first, then DFD, then context diagram last; presentation order below remains context → DFD → ERD.
 >
 > **Updated 2026-12-19 (diagram maintenance):** PR #7 supervisor config-as-code — the `lampy.conf` exclusion is resolved, forum secrets moved to `/root/forum-secrets.env`, `distro-config/` now holds 27 files. See the Config-as-code section, §2 P7/D3, §3 notes and the MANIFEST grounding bullet.
+>
+> **Updated 2026-12-26 (diagram maintenance, ERD → DFD → context):** three components landed 2026-12-20…24 (PRs #8–#13) and are now modeled. (1) **Thermal watcher** (`thermal-watcher/`, PR #11, 2026-12-23): Windows `tempwatch.ps1` (SYSTEM scheduled task, ACPI thermal zone every 60 s, `C:\Lampy\tempwatch\temp-log.csv` + `state.json`; level 1 at ≥82 °C, level 2 at ≥86 °C, release at ≤74 °C) and the distro throttle agent `lampy-tempwatch-agent.sh` (new supervisor program `tempwatch-agent`, deployed via config_gate seq 15), which sheds the pgai workers at level 1 and also stops Ollama at level 2. (2) **pgai-worker-ledger** (PR #13, 2026-12-24, config_gate seq 16): a new supervisor program running the pgai vectorizer worker for the `artifact_ledger` database; the captured `supervisor/lampy.conf` was refreshed byte-identical. The live supervisor inventory in §3 therefore grows 21 → **23 programs**. (3) **VM-side tooling** held in this repo: `vm-watcher/` (PR #10 — `watchd`/`watchctl`, a systemd unit on the Muse VM; live install `~/workspace/watcher/`, runtime state not tracked here) and `vm-ssh-client/` (PR #9 — the low-connection-count SSH reconfiguration: one shared ControlMaster socket for keeper + mux + ssh2, single dial under a flock, shared cooldown). PR #8 (2026-12-20) fixed stale constants (kitcosby updaters, localhost-forwarding windowstools, live 21-program stack) — the stale-constants grounding notes below are superseded in those respects.
 
 ## The administration surface of record
 
@@ -39,7 +41,7 @@ flowchart
             S("0 Windows admin app v2 — lampy-admin-win.ps1, 127.0.0.1:8900, no auth (Kit's ruling)")
         end
         subgraph DISTRO["Lampy WSL distro — hostname ToE, tailnet node lampy (100.123.143.78)"]
-            SUP["supervisord — 21 live programs (see §3)"]
+            SUP["supervisord — 23 live programs (see §3)"]
             PG[("PostgreSQL 16 — 34 non-template databases (not under supervisord)")]
             CFG[("Live distro config — supervisor / apache / james / wrappers")]
         end
@@ -49,13 +51,17 @@ flowchart
     KIT -->|"dashboard requests (Windows browser, loopback)"| S
     S -->|"dashboard pages, panel data, psql results"| KIT
     S -->|"wsl.exe control commands as root (supervisorctl, pg_ctl); localhost-forwarded probes"| SUP
-    SUP -->|"program state and log tails (21 programs)"| S
+    SUP -->|"program state and log tails (23 programs)"| S
     S -->|"PG queries and insert-only sync via lampy-pg.py / lampy-pg-sync.py (superuser, socket)"| PG
     PG -->|"rows, freshness badges, sync reports (bible sync refused)"| S
     IDE -->|"canonical source edited in distro workspace"| S
     S -.->|"deploy-to-windows.sh: copy to C:/Lampy + hash verify"| KIT
     GH -->|"kitcosby/lampy-admin repo (this repo, incl. distro-config/)"| IDE
     MUSE -->|"SSH keeper route (lampy-ssh2.sh: keeper master → mux → Windows hop)"| DISTRO
+    WINTH["Thermal watcher — tempwatch.ps1 (Windows SYSTEM task) + tempwatch-agent (supervisor)"]
+    VMW["VM watcher — watchd / watchctl (systemd on the Muse VM; source in vm-watcher/)"]
+    WINTH -->|"throttle level in C:/Lampy/tempwatch/state.json; level 1 sheds pgai workers, level 2 also stops Ollama"| SUP
+    VMW -->|"pid, pipeline-job and supervisor-heartbeat watch events"| MUSE
     CFG -.->|"captured byte-identical into distro-config/ (PR #5; supervisor PR #7)"| GH
 ```
 
@@ -77,10 +83,14 @@ flowchart
     P5("5.0 Inspect PostgreSQL and sync PG from SQLite")
     P6("6.0 Deploy admin app to Windows")
     P7("7.0 Capture and deploy distro config (config-as-code)")
+    P8("8.0 Watch laptop thermals and shed load")
+    P9("9.0 Watch VM processes and pipeline jobs")
     D1[("D1 PostgreSQL databases (34 non-template)")]
     D2[("D2 SQLite mirrors — rtheory.db (authoritative), bible_v2.db (frozen snapshot)")]
     D3[("D3 distro-config/ store — 27 captured files + MANIFEST.md (this repo)")]
-    E_SUP["supervisord — 21 programs"]
+    D4[("D4 Thermal state — C:/Lampy/tempwatch/temp-log.csv and state.json (Windows host)")]
+    D5[("D5 VM watcher runtime state — state.json, events/, delivered/, watches.yaml (Muse VM live install, not tracked)")]
+    E_SUP["supervisord — 23 programs"]
     E_OLL["Ollama :11434"]
     E_HTTPD["Apache httpd :80"]
     E_IDE["code-server IDE workspace (canonical source)"]
@@ -89,7 +99,7 @@ flowchart
     P1 -->|"/api/identity self-check (app id + per-run nonce); dashboard pages"| KIT
     KIT -->|"service start / stop / restart requests"| P2
     P2 -->|"wsl.exe supervisorctl -c /etc/supervisor/conf.d/lampy.conf; pg_ctl for PostgreSQL"| E_SUP
-    E_SUP -->|"program state (21 programs) and log tails"| P2
+    E_SUP -->|"program state (23 programs) and log tails"| P2
     P2 -->|"service cards (grouped Core / Bible family / Gateway + Mail / Infrastructure)"| KIT
     KIT -->|"httpd inspection requests"| P3
     P3 -->|"route table, mod_status, configtest, log reads (no config editing)"| E_HTTPD
@@ -113,13 +123,20 @@ flowchart
     D3 -->|"supervisor, apache and james config files"| RAD
     RAD -->|"config_gate.py: verify → deploy → verify, hash-chained evidence, auto-rollback"| E_SUP
     D3 -->|"wrapper scripts: manual copy + restart of owning program"| E_SUP
+    KIT -->|"ACPI thermal-zone readings every 60 s (tempwatch.ps1, SYSTEM task)"| P8
+    P8 -->|"temperature log rows and published throttle level"| D4
+    D4 -->|"throttle level"| P8
+    P8 -->|"level 1: stop pgai-worker-bible and pgai-worker-rtheory; level 2: also stop ollama (tempwatch-agent)"| E_SUP
+    MUSE -->|"watch definitions (pid, pipeline job, supervisor heartbeat)"| P9
+    P9 -->|"watch state and delivered events"| D5
+    P9 -->|"on-done and heartbeat events"| MUSE
 ```
 
 ## 3. Entity–relationship diagram
 
 Neither the admin app nor this repo's config store owns a database. The admin app owns no data store at all: it reads and writes PostgreSQL inside the distro via `wsl.exe` helpers, against whichever database the operator selects. The ERD below therefore has two parts: (a) the platform data the admin surface operates on — the live supervisor inventory and the PostgreSQL estate — and (b) the forum schema in PostgreSQL that the repo's code (forum app and the non-live console code) reads and writes, retained from the previous revision because the schema itself is unchanged and live.
 
-**Live supervisor inventory — CHECKED 2026-12-18 (SAD §4.1): 21 programs** (17 RUNNING, 2 EXITED as their expected end states, apache2 FATAL — anomaly OI-1 — while port 80 nevertheless serves; PostgreSQL runs outside supervisord, managed by `pg_ctl`):
+**Live supervisor inventory — CHECKED 2026-12-18 (SAD §4.1): 21 programs** (17 RUNNING, 2 EXITED as their expected end states, apache2 FATAL — anomaly OI-1 — while port 80 nevertheless serves; PostgreSQL runs outside supervisord, managed by `pg_ctl`). **Two programs were added after that check — 23 programs in the captured `lampy.conf` at HEAD (2026-12-24):** `tempwatch-agent` (2026-12-23, config_gate seq 15) and `pgai-worker-ledger` (2026-12-24, config_gate seq 16), both added as rows at the end of the table below:
 
 | Program | State at check | Notes |
 |---|---|---|
@@ -144,6 +161,8 @@ Neither the admin app nor this repo's config store owns a database. The admin ap
 | remotearc-agent | RUNNING | Desktop Commander remote agent |
 | sshd-lampy | RUNNING | In-distro sshd 127.0.0.1:2222, behind Serve :22 |
 | tailscaled | RUNNING | The distro's own Tailscale node agent |
+| tempwatch-agent | RUNNING (deployed live 2026-12-23) | Thermal throttle agent — reads the Windows watcher's published level; sheds pgai workers at level 1, also stops Ollama at level 2 (added 2026-12-23, PR #11) |
+| pgai-worker-ledger | RUNNING (live conf changed 2026-12-24) | pgai vectorizer worker for the `artifact_ledger` database (the hive memory tables' vectorizers); command `pgai vectorizer worker -d postgresql://postgres@127.0.0.1:5432/artifact_ledger --poll-interval 5m` (added 2026-12-24, PR #13) |
 
 This replaces the previous grounding's 7-service model (`STACK_SERVICES = [postgres, apache2, forum, ollama, james, pgai-worker, codeserver]`, `MANAGED` 9): the single `pgai-worker` no longer exists (split into `pgai-worker-bible` / `pgai-worker-rtheory`), `postgres` is not a supervisor program, and `console` is not in the live inventory.
 
@@ -229,6 +248,19 @@ erDiagram
         string owning_program
         string deploy_route
     }
+    THERMAL_STATE {
+        datetime reading_at PK
+        float temperature_c
+        int throttle_level
+        string source_file
+    }
+    VM_WATCH {
+        string watch_id PK
+        string kind
+        string target
+        string state
+        datetime last_event_at
+    }
     USERS ||--o{ THREADS : writes
     USERS ||--o{ POSTS : writes
     CATEGORIES ||--o{ THREADS : contains
@@ -238,7 +270,7 @@ erDiagram
     FORUM_EVENTS ||--o{ FORUM_DAILY : "rolled up by"
 ```
 
-Forum-schema notes (unchanged from the previous revision): the console code creates two tables in the forum database — `mail_user_roles` (W-4b) and `rtheory_chunks` (R Theory vectorization). `forum_daily` is a TimescaleDB continuous-aggregate materialized view over `forum_events`. `ai.vectorizer` is the pgAI catalog the worker tab reads. `CONFIG_CAPTURE` is not a database table: it models one row of `distro-config/MANIFEST.md` per captured file (27 rows; deploy route is `config_gate.py` for supervisor/apache/james files, manual copy + restart for wrappers). The four secret-bearing files excluded from capture are listed in the manifest and have no `CONFIG_CAPTURE` row.
+Forum-schema notes (unchanged from the previous revision): the console code creates two tables in the forum database — `mail_user_roles` (W-4b) and `rtheory_chunks` (R Theory vectorization). `forum_daily` is a TimescaleDB continuous-aggregate materialized view over `forum_events`. `ai.vectorizer` is the pgAI catalog the worker tab reads. `CONFIG_CAPTURE` is not a database table: it models one row of `distro-config/MANIFEST.md` per captured file (27 rows; deploy route is `config_gate.py` for supervisor/apache/james files, manual copy + restart for wrappers). `THERMAL_STATE` is likewise a file model — one reading in `C:\\Lampy\\tempwatch\\temp-log.csv` / the current level in `state.json` (OBSERVED, `thermal-watcher/tempwatch.ps1` and `thermal-watcher/lampy-tempwatch-agent.sh` at HEAD) — and `VM_WATCH` models the VM watcher's runtime state in its live install (OBSERVED, `vm-watcher/watchd.py` / `watchd.service` / README at HEAD; runtime files are not tracked in this repo). The four secret-bearing files excluded from capture are listed in the manifest and have no `CONFIG_CAPTURE` row.
 
 ## Grounding notes
 
@@ -272,6 +304,8 @@ Forum-schema notes (unchanged from the previous revision): the console code crea
 - OBSERVED (`lampy-admin-win.ps1`): service model differs from the console's — six services (`apache2`, `ollama`, `forum`, `bible`, `codeserver` via `supervisorctl -c /etc/supervisor/conf.d/lampy.conf`, and `postgres` via `pg_ctl` as the postgres user, explicitly "not under supervisord"); all commands run as root inside the distro via `wsl -d lampy -u root -- bash -c`; the script fails fast when the distro is not visible to the current Windows user (WSL distros are per-user, HKCU). (v2's Services panel covers all supervisor programs in the §3 inventory, grouped Core / Bible family / Gateway + Mail / Infrastructure, plus PostgreSQL — SAD §4.9.)
 - OBSERVED (`lampy-admin-win.ps1`): a PostgreSQL admin panel posts to `/api/pg/psql`; the command is base64-piped through `wsl.exe` to the distro's psql as the postgres user against the operator-selected database — no credentials or database of its own. (v2's helper is `/usr/local/bin/lampy-pg.py` over the Unix socket — SAD §4.9.)
 - OBSERVED (distro-config/MANIFEST.md, PR #5 2026-12-18, updated PR #7 2026-12-19): 27 files captured byte-identical with sha256 per file — supervisor/ (1, deploy via `config_gate.py --target supervisor`), apache/ (2, `config_gate.py --target apache`), james/ (9, `config_gate.py --target james`), wrappers/ (15, manual copy + restart of the owning program; includes the new `forum-gunicorn-start.sh`, the forum program's live supervisor entrypoint since 2026-12-19, which sources `/root/forum-secrets.env` (mode 600, root:root, distro-only) for `FORUM_DB_PASS` / `FORUM_SECRET_KEY` when not already set). Excluded whole for embedded secrets: four James XMLs with active `<secret>` elements only — the former fifth exclusion, `/etc/supervisor/conf.d/lampy.conf`, was RESOLVED 2026-12-19 (PR #7): the forum credentials moved unchanged into `/root/forum-secrets.env`, the `environment=` line was removed, and the cleaned config (live sha256 95c4513021fb9b3eb8632edc448ee96208d78ad86696a2e6db603ba73b707046) is captured at `supervisor/lampy.conf`. `config_gate.py` lives in the rad-pipeline repo's `tools/` (PR #4 merged, 2026-12-18).
+
+- OBSERVED (GitHub main, PRs #8–#13, 2026-12-20…24): PR #8 stale-constants fix (kitcosby updaters, localhost-forwarding windowstools, live 21-program stack — superseding the SUPERSEDED-source notes above in those respects); PR #9 VM SSH client low-connection-count reconfiguration (one shared ControlMaster socket for keeper + mux + ssh2; `lampy-ssh.sh` delegates to `lampy-ssh2.sh`; ssh2 v2 rides the master, waits out a shared cooldown, dials once under a flock; source in `vm-ssh-client/` per `vm-watcher/README.md`); PR #10 VM process watcher (`vm-watcher/watchd.py`, `watchctl`, `watchd.service` systemd unit, restore script; pilot verified live 2026-12-22 — pid on-done watch, pipeline-job watch, supervisor heartbeat on Lampy gwen-pipeline; runtime state stays in the live install at `~/workspace/watcher/`); PR #11 thermal watcher (`thermal-watcher/tempwatch.ps1` + `lampy-tempwatch-agent.sh` + README; thresholds in `tempwatch.ps1` only — L1 82 °C / L2 86 °C set 2026-12-23, release ≤74 °C; the agent header's stale 85/90 °C comments were corrected docs-only in PR #12); PR #13 supervisor capture refresh for `pgai-worker-ledger` (live conf changed 2026-12-24 via config_gate, evidence seq 16; capture byte-identical to live, MANIFEST sha updated; the program block is OBSERVED in `distro-config/supervisor/lampy.conf` at HEAD by code search this run).
 
 ## Relationship to the other repo
 

@@ -1,7 +1,7 @@
 # Lampy platform — System Architecture Description
 
 **Status:** maintained architecture baseline; mixed evidence levels  
-**Last reviewed:** 2026-12-18 (Wave 1 diagram rebuild, against SAD-LAMPY-001, CHECKED live 2026-12-18)  
+**Last reviewed:** 2026-12-18 (Wave 1 diagram rebuild, against SAD-LAMPY-001, CHECKED live 2026-12-18); **updated 2026-12-26 (diagram maintenance)** — supervisor inventory 21 → 23 programs (`tempwatch-agent` 2026-12-23 and `pgai-worker-ledger` 2026-12-24, both via config_gate; see `docs/architecture.md` §3), the thermal watcher (Windows `tempwatch.ps1` + distro throttle agent), and the VM-side `vm-watcher/` and `vm-ssh-client/` components held in this repo are now recorded; the Gwen training system is a **class of four** (Gwen, Dee, Quinn, Dex — enrolled 2026-12-24; see the gwen-training repo's architecture doc)  
 **Canonical location:** `kitcosby/lampy-admin/docs/platform-architecture.md`  
 **Diagram format:** Mermaid source embedded in Markdown
 
@@ -14,7 +14,7 @@ Lampy is a multi-repository, multi-process platform, not one monolithic applicat
 The platform now also includes:
 - A tool-mediated MCP gateway (v2.1.0, 35 tools, privilege tiers Full / Data / Read-only) for scoped inspection and approved operations by the external AI lanes.
 - A private, tailnet-only mail system (Apache James) used as the RAD team's coordination channel.
-- A calc pipeline (`pipeline_client.py` → `calc_jobs` → `gwen-pipeline`) running Wolfram / Python / Sage / SQL jobs, and the Gwen + Dee "class of two" training system it shares a database with.
+- A calc pipeline (`pipeline_client.py` → `calc_jobs` → `gwen-pipeline`) running Wolfram / Python / Sage / SQL jobs, and the Gwen training system (class of four since 2026-12-24: Gwen, Dee, Quinn, Dex) it shares a database with.
 - Config-as-code: `distro-config/` in this repo, deployed to the distro through `config_gate.py` (rad-pipeline `tools/`).
 - An artifact discovery/catalog layer, with a metadata catalog and a separate PostgreSQL/pgvector embedding store.
 - A bug/CR evidence model with lifecycle records, append-only events/evidence, artifact associations, remote mappings, synchronization state, and integrity-chain support. The detailed WP23/WP24 implementation inspected for this revision is in a **disposable QA workspace**. It is therefore shown as a prototype/qualification boundary, not as a verified production registry.
@@ -133,7 +133,7 @@ flowchart LR
 
 ### Context interpretation
 
-1. **Live runtime:** Apache, forum, Bible services, PostgreSQL, Ollama, James, code-server, the split pgai workers, the MCP gateway, and the calc pipeline run inside the WSL runtime boundary under supervisord — **21 programs** in the CHECKED 2026-12-18 inventory (17 RUNNING, 2 EXITED as expected end states, apache2 FATAL — SAD anomaly OI-1 — while :80 nevertheless serves), plus PostgreSQL outside supervisord. This diagram is not a per-program inventory; `docs/architecture.md` §3 carries the full list. There is **no in-distro Flask admin console program** in that inventory; the administration surface is the Windows admin app v2 plus the IDE.
+1. **Live runtime:** Apache, forum, Bible services, PostgreSQL, Ollama, James, code-server, the split pgai workers, the MCP gateway, and the calc pipeline run inside the WSL runtime boundary under supervisord — **21 programs** in the CHECKED 2026-12-18 inventory (17 RUNNING, 2 EXITED as expected end states, apache2 FATAL — SAD anomaly OI-1 — while :80 nevertheless serves), plus PostgreSQL outside supervisord — **growing to 23 programs at 2026-12-24** with `tempwatch-agent` (thermal throttle; sheds pgai workers at ≥82 °C and also stops Ollama at ≥86 °C, driven by the Windows-side `tempwatch.ps1` state file) and `pgai-worker-ledger` (pgai vectorizer worker for the `artifact_ledger` database), both deployed through config_gate (evidence seq 15 and 16) This diagram is not a per-program inventory; `docs/architecture.md` §3 carries the full list. There is **no in-distro Flask admin console program** in that inventory; the administration surface is the Windows admin app v2 plus the IDE.
 2. **Administration:** `lampy-admin` supplies the Windows admin app v2 (`127.0.0.1:8900`, no auth by Kit's ruling; canonical source in the distro IDE workspace, deployed via `deploy-to-windows.sh`) — not a live in-distro console. The repo's `console.py` code is absent from the live supervisor inventory; see the repository-local SAD for its status.
 3. **MCP access:** the gateway is **v2.1.0 with 35 tools**; privilege tiers **Full / Data / Read-only** are set at token approval and stick across refreshes. GPT, Grok, and Gemini are all Full-tier lanes and James mail lanes (7 accounts). Mail identity is bound server-side per OAuth client; kit@/claude@ cannot be sent-as through the gateway. Production changes to `gateway.py` / `app_v2.py` go only through `deploy_gate.py`. Tool visibility does not itself grant owner authorization.
 4. **Mail contract:** James is tailnet-only (Kit's ruling, 2026-12-09): IMAPS 1993 / SMTPS 2465 / submission 2587 bind loopback in-distro and are exposed via Tailscale Serve; SMTP 2525 and IMAP 1143 (plain login disabled) also listen. TLS cert for lampy.taila7a335.ts.net expires 2027-02-10, renewal manual.
