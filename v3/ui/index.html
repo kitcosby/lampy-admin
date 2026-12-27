@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lampy Admin v3</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Lampy Admin v3</h1>
+      <p id="identity-line" class="muted">Connecting...</p>
+    </div>
+    <div class="controls">
+      <label for="distro-select" class="muted">Distro</label>
+      <select id="distro-select"></select>
+      <button id="refresh-btn" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="status-banner" class="banner hidden"></div>
+
+    <section class="panel">
+      <h2>Overview &amp; Reachability</h2>
+      <p id="checked-at" class="muted"></p>
+
+      <h3>TCP Ports (Windows 127.0.0.1 vs WSL fallback)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Service</th>
+            <th>Port</th>
+            <th>Windows TCP</th>
+            <th>WSL TCP</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="tcp-body"></tbody>
+      </table>
+
+      <h3>HTTP Health Probes</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Probe</th>
+            <th>URL</th>
+            <th>Expected</th>
+            <th>Actual</th>
+            <th>State</th>
+          </tr>
+        </thead>
+        <tbody id="http-body"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
