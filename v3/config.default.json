@@ -1,0 +1,24 @@
+{
+  "app_id": "lampy-admin-v3",
+  "version": "3.0.0-alpha.1",
+  "host": "127.0.0.1",
+  "port": 8900,
+  "distro": "",
+  "tcp_timeout_ms": 2000,
+  "http_timeout_ms": 4000,
+  "wsl_timeout_ms": 5000,
+  "ports": [
+    { "name": "flask_prod", "port": 5000, "note": "VERIFY port on laptop" },
+    { "name": "flask_staging", "port": 5001, "note": "VERIFY port on laptop" },
+    { "name": "express_prod", "port": 3000, "note": "VERIFY port on laptop" },
+    { "name": "express_staging", "port": 3001, "note": "VERIFY port on laptop" },
+    { "name": "postgres", "port": 5432, "note": "Standard PG port" },
+    { "name": "ollama", "port": 11434, "note": "Verified from briefing" },
+    { "name": "apache", "port": 80, "note": "Standard HTTP port; VERIFY if remapped" }
+  ],
+  "http_probes": [
+    { "name": "flask_prod_books", "url": "http://127.0.0.1:5000/books", "expected_status": 200, "note": "VERIFY URL on laptop" },
+    { "name": "flask_staging_books", "url": "http://127.0.0.1:5001/books", "expected_status": 200, "note": "VERIFY URL on laptop" },
+    { "name": "express_prod_variant_noauth", "url": "http://127.0.0.1:3000/variant", "expected_status": 403, "note": "VERIFY URL on laptop" }
+  ]
+}
